@@ -32,6 +32,17 @@ const start = () => spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROW
   .on("exit", (code) => code && console.log(`program ended with 0x${code.toString(16)}; not on this Windows:`, missing().join(", ")));
 const running = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq chicken-tts.exe", "/NH"]).toString().split("chicken-tts.exe").length - 1;
 start();
+/** The whole screen, for what the page itself cannot show: error boxes of Windows. */
+const screen = () => execFileSync("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $size = [Windows.Forms.SystemInformation]::VirtualScreen
+  $picture = New-Object Drawing.Bitmap $size.Width, $size.Height
+  [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $size.Size)
+  $picture.Save("$pwd/proof/screen.png")
+  Get-Process | Where-Object { $_.MainWindowTitle -or $_.Name -match "chicken|webview" } | Format-Table Id, Name, MainWindowTitle | Out-String`]).toString();
+process.on("uncaughtException", (error) => {
+  console.log("FAIL", error.message, "\nnot on this Windows:", missing().join(", "), screen());
+  process.exit(1);
+});
 const target = await until("window", 90, async () => {
   try { return (await (await fetch("http://127.0.0.1:9333/json")).json()).find((t) => t.type === "page"); } catch { return null; }
 });
