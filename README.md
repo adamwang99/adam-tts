@@ -6,6 +6,13 @@ máy Windows. Văn bản và giọng nói không gửi đi đâu.
 > Miễn phí cho mục đích phi thương mại. Muốn dùng để kinh doanh, hãy mở một
 > issue tên "Commercial licence". Xem [LICENSE.md](LICENSE.md).
 
+## Tải về
+
+Vào [Releases](https://github.com/adamwang99/adam-tts/releases/latest), tải tệp
+`-setup.exe` rồi mở để cài. Cần Windows 10 hoặc 11, bản 64-bit. Bộ cài chưa có
+chữ ký số nên Windows có thể hỏi lại trước khi cho mở. Lần đầu chạy, app tải bộ
+đọc từ Hugging Face; sau đó không cần mạng.
+
 ## Làm được gì
 
 - **Tạo giọng nói:** dán văn bản, mở tệp, nghe lại và sửa từng đoạn.

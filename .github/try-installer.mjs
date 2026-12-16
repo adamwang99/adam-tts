@@ -1,0 +1,83 @@
+// Install silently, open the window, download the voices, read a sentence,
+// start the program twice, uninstall. Run on a throwaway machine only.
+import { execFileSync, spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const check = (what, ok, detail = "") => {
+  console.log(ok ? "PASS" : "FAIL", what, detail);
+  if (!ok) process.exitCode = 1;
+};
+const until = async (what, seconds, probe) => {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(1000)) {
+    const value = await probe();
+    if (value) return value;
+  }
+  throw new Error(`${what}: not within ${seconds} s`);
+};
+
+mkdirSync("proof", { recursive: true });
+const setup = resolve("installer", readdirSync("installer").find((f) => f.endsWith("-setup.exe")));
+const home = join(process.env.LOCALAPPDATA, "Chicken TTS"), exe = join(home, "chicken-tts.exe");
+execFileSync(setup, ["/S"]);
+await until("install", 120, () => existsSync(exe));
+check("installed", true, readdirSync(home).join(", "));
+check("licences installed", existsSync(join(home, "LICENSE.md")) && existsSync(join(home, "licenses/third-party.txt")));
+
+const start = () => spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" }, stdio: "ignore" });
+const running = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq chicken-tts.exe", "/NH"]).toString().split("chicken-tts.exe").length - 1;
+start();
+const target = await until("window", 90, async () => {
+  try { return (await (await fetch("http://127.0.0.1:9333/json")).json()).find((t) => t.type === "page"); } catch { return null; }
+});
+const socket = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((done) => (socket.onopen = done));
+let id = 0;
+const send = (method, params = {}) => new Promise((done) => {
+  const mine = ++id;
+  const hear = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id === mine) { socket.removeEventListener("message", hear); done(m.result); }
+  };
+  socket.addEventListener("message", hear);
+  socket.send(JSON.stringify({ id: mine, method, params }));
+});
+const run = async (code) => {
+  const { result, exceptionDetails } = await send("Runtime.evaluate", { expression: `(async () => ${code})()`, awaitPromise: true, returnByValue: true });
+  if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails.exception?.value ?? exceptionDetails.text));
+  return result.value;
+};
+const call = (name, args = {}) => run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(name)}, ${JSON.stringify(args)})`);
+const picture = async (name) => writeFileSync(`proof/${name}.png`, Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
+
+await until("menu", 60, () => run(`document.querySelectorAll("nav > button").length`));
+check("menu", true, await run(`[...document.querySelectorAll("nav > button")].map((b) => b.innerText).join(" | ")`));
+await picture("1-first-start");
+
+await call("install", { vietnamese: true, english: true });
+let boot = await until("voice download", 1200, async () => {
+  const now = await call("boot");
+  return now.vietnamese.installed && now.english.installed && now;
+});
+check("voices downloaded", true, `${((boot.vietnamese.bytes + boot.english.bytes) / 1e6).toFixed(0)} MB`);
+check("no Vietnamese preset voices", boot.voices.every((v) => v.kind === "english"), `${boot.voices.length} voices`);
+
+const voice = boot.voices[0].id;
+const [task] = await call("create_task", { request: { title: "hello", kind: "text", tuning: boot.settings.tuning, englishVoice: null, format: "mp3", subtitles: false,
+  blocks: [{ text: "Good morning, and welcome. This sentence was read on a clean computer.", voice, speed: 1, pauseMs: 300 }] } });
+const read = await until("reading", 300, async () => (await call("boot")).tasks.find((t) => t.id === task && ["done", "failed"].includes(t.status)));
+check("read aloud", read.status === "done" && existsSync(read.output) && statSync(read.output).size > 5000, `${read.seconds} s ${read.error ?? ""}`);
+if (read.output) copyFileSync(read.output, "proof/hello.mp3");
+await picture("2-after-reading");
+
+start();
+await sleep(5000);
+check("second start opens no second program", running() === 1, `${running()} running`);
+
+execFileSync("taskkill", ["/IM", "chicken-tts.exe", "/F"]);
+await sleep(2000);
+execFileSync(join(home, "uninstall.exe"), ["/S"]);
+await until("uninstall", 60, () => !existsSync(exe));
+check("uninstalled", true);
+process.exit();
