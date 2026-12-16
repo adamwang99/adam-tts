@@ -1,0 +1,26 @@
+[package]
+name = "studio-core"
+version.workspace = true
+edition.workspace = true
+license = "PolyForm-Noncommercial-1.0.0"
+
+[features]
+default = []
+# Preset voices. This edition has none.
+trial-voices = []
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vieneu-core.workspace = true
+pocket-core.workspace = true
+regex = "1"
+sha2 = "0.10"
+ureq = "2"
+hound = "3.5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+unicode-normalization = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_Media_MediaFoundation", "Win32_System_Com"] }

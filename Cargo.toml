@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/vieneu-core", "crates/pocket-core", "crates/studio-core", "app/src-tauri"]
+exclude = ["vendor-ref", "bench"]
+
+[workspace.package]
+version = "3.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+vieneu-core = { path = "crates/vieneu-core" }
+pocket-core = { path = "crates/pocket-core" }
+studio-core = { path = "crates/studio-core", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Its large word tables take the optimizer more than twenty minutes in a dev build.
+[profile.dev.package.sea-g2p-rs]
+opt-level = 1

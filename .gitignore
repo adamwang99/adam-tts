@@ -1,0 +1,10 @@
+/target
+/bench
+/vendor-ref
+/data
+/dist
+node_modules
+/app/dist
+/app/src-tauri/gen
+.env
+*.log

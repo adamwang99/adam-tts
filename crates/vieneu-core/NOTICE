@@ -1,0 +1,8 @@
+vieneu-core
+
+Based on VieNeuTTS Rust (https://github.com/tinwritescode/vieneu-tts-rs), a Rust
+rewrite of VieNeuTTSApp (https://github.com/NguyenSiTrung/VieNeuTTSApp), both
+licensed under the Apache License 2.0.
+
+Changed for Adam TTS: moved into this workspace, whisper processing added, the
+preset voices and the sample recording removed, tests adapted.
