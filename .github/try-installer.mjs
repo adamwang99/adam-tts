@@ -1,7 +1,7 @@
 // Install silently, open the window, download the voices, read a sentence,
 // start the program twice, uninstall. Run on a throwaway machine only.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -28,7 +28,17 @@ check("licences installed", existsSync(join(home, "LICENSE.md")) && existsSync(j
 /** Libraries the program names that are neither beside it nor part of this Windows. */
 const missing = () => [...new Set(readFileSync(exe).toString("latin1").match(/\b[\w-]+\.dll(?=\0)/gi))]
   .filter((dll) => !/^api-ms|^ext-ms/i.test(dll) && ![home, "C:/Windows/System32"].some((folder) => existsSync(join(folder, dll))));
-const start = () => spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" }, stdio: "ignore" })
+// This machine runs everything elevated, where WebView2 listens to policies only.
+execFileSync("reg", ["add", "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", "chicken-tts.exe", "/d", "--remote-debugging-port=9333", "/f"]);
+// A fresh Windows has no C++ runtime; the program must bring its own.
+for (const dll of ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"]) {
+  const file = `C:\\Windows\\System32\\${dll}`;
+  if (!existsSync(file)) continue;
+  execFileSync("takeown", ["/F", file, "/A"]);
+  execFileSync("icacls", [file, "/grant", "Administrators:F"]);
+  renameSync(file, `${file}.away`);
+}
+const start = () => spawn(exe, { stdio: "ignore" })
   .on("exit", (code) => code && console.log(`program ended with 0x${code.toString(16)}; not on this Windows:`, missing().join(", ")));
 const running = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq chicken-tts.exe", "/NH"]).toString().split("chicken-tts.exe").length - 1;
 start();
