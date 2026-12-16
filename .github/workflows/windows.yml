@@ -1,10 +1,17 @@
 # Builds the installer from this source, then installs and uses it on a clean Windows.
 name: Windows installer
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      from_run:
+        description: Try the installer of this earlier run instead of building one
+        default: ""
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
+    if: inputs.from_run == ''
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -24,6 +31,7 @@ jobs:
           if-no-files-found: error
   try:
     needs: build
+    if: "!cancelled() && needs.build.result != 'failure'"
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -35,6 +43,8 @@ jobs:
         with:
           name: installer
           path: installer
+          run-id: ${{ inputs.from_run || github.run_id }}
+          github-token: ${{ github.token }}
       - run: node .github/try-installer.mjs
       - uses: actions/upload-artifact@v4
         if: always()

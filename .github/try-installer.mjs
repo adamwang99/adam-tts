@@ -1,7 +1,7 @@
 // Install silently, open the window, download the voices, read a sentence,
 // start the program twice, uninstall. Run on a throwaway machine only.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -25,7 +25,11 @@ await until("install", 120, () => existsSync(exe));
 check("installed", true, readdirSync(home).join(", "));
 check("licences installed", existsSync(join(home, "LICENSE.md")) && existsSync(join(home, "licenses/third-party.txt")));
 
-const start = () => spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" }, stdio: "ignore" });
+/** Libraries the program names that are neither beside it nor part of this Windows. */
+const missing = () => [...new Set(readFileSync(exe).toString("latin1").match(/\b[\w-]+\.dll(?=\0)/gi))]
+  .filter((dll) => !/^api-ms|^ext-ms/i.test(dll) && ![home, "C:/Windows/System32"].some((folder) => existsSync(join(folder, dll))));
+const start = () => spawn(exe, { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333" }, stdio: "ignore" })
+  .on("exit", (code) => code && console.log(`program ended with 0x${code.toString(16)}; not on this Windows:`, missing().join(", ")));
 const running = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq chicken-tts.exe", "/NH"]).toString().split("chicken-tts.exe").length - 1;
 start();
 const target = await until("window", 90, async () => {
