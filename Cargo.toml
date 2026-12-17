@@ -4,7 +4,7 @@ members = ["crates/vieneu-core", "crates/pocket-core", "crates/studio-core", "ap
 exclude = ["vendor-ref", "bench"]
 
 [workspace.package]
-version = "3.1.0"
+version = "3.1.1"
 edition = "2021"
 
 [workspace.dependencies]
