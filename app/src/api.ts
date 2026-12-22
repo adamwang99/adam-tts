@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 export type Gender = "male" | "female" | "";
 export type Cleaning = "off" | "light" | "medium" | "strong";
 export type Format = "wav" | "mp3" | "m4a";
+export type Loudness = "keep" | "podcast" | "video";
 export type TaskKind = "text" | "script" | "srt";
 export type Status = "queued" | "running" | "done" | "failed" | "cancelled";
 
@@ -101,6 +102,7 @@ export interface Settings {
   precision: "auto" | "int8" | "fp32";
   format: Format;
   kbps: number;
+  loudness: Loudness;
   subtitles: boolean;
   maxFit: number;
   lastVoice: string;

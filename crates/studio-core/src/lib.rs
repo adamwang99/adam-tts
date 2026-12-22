@@ -9,6 +9,7 @@ pub mod clone;
 pub mod dictionary;
 pub mod encode;
 pub mod lang;
+pub mod loudness;
 pub mod markup;
 pub mod paths;
 pub mod render;

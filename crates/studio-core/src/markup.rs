@@ -4,6 +4,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use vieneu_core::frontend::is_cue;
 
 const MAX_PAUSE_MS: u64 = 10_000;
 
@@ -13,6 +14,15 @@ static PAUSE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid pattern")
 });
+
+static BRACKETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\[[^\]]+\]").expect("valid pattern"));
+
+/// The text without `[cười]`, `[thở dài]` and `[hắng giọng]`, which are sounds
+/// and not words. Other brackets stay.
+pub fn without_cues(text: &str) -> String {
+    let keep = |found: &regex::Captures| if is_cue(found[0].trim()) { String::new() } else { found[0].to_string() };
+    BRACKETS.replace_all(text, keep).trim().to_string()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Piece {
@@ -73,6 +83,13 @@ mod tests {
     fn pauses_are_capped_and_emotion_cues_survive() {
         assert_eq!(pieces("<break:99s>"), vec![Piece::Pause(10_000)]);
         assert_eq!(pieces("[cười] Vui quá"), vec![Piece::Speech("[cười] Vui quá".into())]);
+    }
+
+    #[test]
+    fn only_known_cues_are_taken_out() {
+        assert_eq!(without_cues("[cười] Vui quá [Thở dài], rồi [laugh]"), "Vui quá, rồi");
+        assert_eq!(without_cues("Xem [phụ lục 1] nhé"), "Xem [phụ lục 1] nhé");
+        assert_eq!(without_cues("[hắng giọng]"), "");
     }
 
     #[test]

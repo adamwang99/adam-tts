@@ -165,7 +165,7 @@ main { overflow-y: auto; padding: 28px 32px 40px; }
 .waiting .icon { animation: pulse 1s infinite alternate; }
 @keyframes pulse { to { opacity: 0.3; } }
 
-input[type="text"], input[type="search"], select, textarea {
+input[type="text"], input[type="search"], input[type="number"], select, textarea {
   font: inherit;
   color: var(--ink);
   background: var(--input);

@@ -45,12 +45,17 @@ fn emotion_token(tag: &str) -> Option<String> {
     }
     let inner = tag[1..tag.len() - 1].trim().to_lowercase();
     let k = match inner.as_str() {
-        "chuckle" | "cười" | "cuoi" => 1,
+        "chuckle" | "laugh" | "cười" | "cuoi" => 1,
         "sigh" | "thở dài" | "tho dai" => 2,
         "clear throat" | "hắng giọng" | "hang giong" => 3,
         _ => return None,
     };
     Some(format!("<|emotion_{k}|>"))
+}
+
+/// Whether a bracketed span is one of the sounds the model can make.
+pub fn is_cue(span: &str) -> bool {
+    span.len() > 2 && span.starts_with('[') && span.ends_with(']') && emotion_token(span).is_some()
 }
 
 fn has_cues(text: &str) -> bool {

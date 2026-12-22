@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::loudness::Loudness;
 use crate::paths::{write_atomic, Paths};
 use crate::render::Tuning;
 use crate::script::Emotion;
@@ -145,6 +146,7 @@ pub struct Settings {
     pub precision: PrecisionChoice,
     pub format: Format,
     pub kbps: u32,
+    pub loudness: Loudness,
     pub subtitles: bool,
     /// Fastest rate a subtitle may be sped up to so it fits its slot.
     pub max_fit: f32,
@@ -167,6 +169,7 @@ impl Default for Settings {
             precision: PrecisionChoice::Auto,
             format: Format::Mp3,
             kbps: 192,
+            loudness: Loudness::default(),
             subtitles: true,
             max_fit: 1.4,
             last_voice: String::new(),

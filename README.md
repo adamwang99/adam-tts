@@ -17,6 +17,8 @@ chữ ký số nên Windows có thể hỏi lại trước khi cho mở. Lần �
 
 - **Tạo giọng nói:** dán văn bản, mở tệp, nghe lại và sửa từng đoạn.
 - **Kịch bản nhiều giọng:** mỗi nhân vật một giọng, kèm chậm rãi và nói thầm.
+- **Biểu cảm:** chèn tiếng cười, thở dài, hắng giọng vào lời của giọng Việt.
+- **Độ to chuẩn:** tệp xuất ở −16 LUFS cho podcast hoặc −14 LUFS cho YouTube, TikTok.
 - **Lồng tiếng SRT:** đọc khớp mốc thời gian của phụ đề.
 - **Clone giọng:** từ một đoạn ghi âm ngắn, có bước xác nhận quyền dùng giọng.
 - Từ điển phát âm, ảnh đại diện cho giọng, xuất WAV, MP3, M4A và phụ đề.

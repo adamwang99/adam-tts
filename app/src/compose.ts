@@ -53,6 +53,20 @@ export function results() {
   };
 }
 
+const SOUNDS = ["cười", "thở dài", "hắng giọng"];
+
+/** Puts a sound the voice makes at the cursor; `target` is the text being edited. */
+export function soundPicker(target: () => HTMLTextAreaElement | null) {
+  const el = select("", [["", "Chèn biểu cảm"], ...SOUNDS.map((s): [string, string] => [s, s[0].toUpperCase() + s.slice(1)])], (sound) => {
+    const area = target();
+    if (area && sound) insertAtCursor(area, `[${sound}] `);
+    else if (sound) toast("Bấm vào chỗ cần chèn trong lời thoại trước", "error");
+    el.value = "";
+  });
+  el.setAttribute("aria-label", "Chèn biểu cảm");
+  return el;
+}
+
 function insertAtCursor(area: HTMLTextAreaElement, text: string) {
   area.focus();
   area.setRangeText(text, area.selectionStart, area.selectionEnd, "end");
@@ -131,12 +145,13 @@ export function textPage() {
       h("div", { class: "stack" },
         h("section", { class: "card editor-card" },
           h("div", { class: "row wrap tools" }, title,
-            button("Mở tệp", "file", load(openDocuments)), button("Mở thư mục", "folder", load(openFolder)), pause,
+            button("Mở tệp", "file", load(openDocuments)), button("Mở thư mục", "folder", load(openFolder)), pause, soundPicker(() => area),
             button("Tách tệp", "plus", () => insertAtCursor(area, "\n||\n")),
             details("Cách dùng", () => h("ul", {},
               h("li", {}, "Mỗi dòng là một đoạn và có thể đọc lại riêng."),
               h("li", {}, "Dấu || tách nội dung thành nhiều tệp."),
               h("li", {}, "[nghỉ 0.5s] chèn khoảng lặng đúng 0,5 giây."),
+              h("li", {}, "[cười], [thở dài], [hắng giọng] thêm tiếng thật vào giọng Việt. Giọng tiếng Anh bỏ qua."),
               h("li", {}, "Ctrl + Enter để tạo nhanh."),
               h("li", {}, "Từ đọc chưa đúng: thêm vào Từ điển phát âm.")))),
           area,

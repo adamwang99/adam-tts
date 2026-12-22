@@ -4,7 +4,7 @@ import {
   character, characterChip, editCharacter, emotionLabel, emotionSelect, ensureCast, fromScript, isReady, NARRATOR,
   reportUnknown, sameName, toBlocks, toScript, type Line,
 } from "./cast";
-import { estimate, openDocuments, recall, remember, results } from "./compose";
+import { estimate, openDocuments, recall, remember, results, soundPicker } from "./compose";
 import { optionsPanel } from "./options";
 import { app, saveSettings, voice } from "./state";
 import { attempt, button, details, dialog, empty, h, iconButton, num, segmented, select, toast } from "./ui";
@@ -35,6 +35,8 @@ export function scriptPage() {
   const result = results();
   const lines = savedLines();
   let mode: Mode = "blocks";
+  /** The line typed in last, where a sound is put. */
+  let typing: HTMLTextAreaElement | null = null;
 
   const list = h("div", { class: "script-list" });
   const people = h("div", { class: "row wrap characters" });
@@ -103,6 +105,7 @@ export function scriptPage() {
     };
     const text = h("textarea", {
       rows: Math.min(8, Math.ceil(line.text.length / 80) + 1), placeholder: "Lời thoại…", "aria-label": `Khối ${index + 1}`,
+      onfocus: () => (typing = text),
       oninput: () => {
         line.text = text.value;
         changed();
@@ -203,11 +206,13 @@ export function scriptPage() {
               for (const d of await openDocuments()) await read(d.text);
             })),
             button("Dán", "plus", () => void attempt(async () => read(await navigator.clipboard.readText()))),
+            soundPicker(() => (mode === "text" ? area : typing?.isConnected ? typing : null)),
             details("Cách viết kịch bản", () => [
               h("pre", {}, SAMPLE),
               h("ul", {},
                 h("li", {}, "Dòng không ghi tên là lời của người vừa nói."),
                 h("li", {}, "Biểu cảm đặt trong ngoặc sau tên. Chậm rãi và nói thầm dùng được ngay."),
+                h("li", {}, "[cười], [thở dài], [hắng giọng] trong lời thoại thêm tiếng thật vào giọng Việt."),
                 h("li", {}, "App nhớ giọng của từng nhân vật cho lần sau."))])),
           people, list, area, hint,
           h("div", { class: "row between" },

@@ -19,7 +19,8 @@ use crate::avatar::{self, Avatars};
 use crate::clone::{self, Cleaning};
 use crate::dictionary::{Dictionary, Entry};
 use crate::encode::{self, Compressed};
-use crate::markup::split_batch;
+use crate::loudness;
+use crate::markup::{split_batch, without_cues};
 use crate::paths::Paths;
 use crate::render::{Block, Progress, Renderer, Tuning};
 use crate::script::Emotion;
@@ -437,7 +438,7 @@ impl Studio {
     pub fn export(&self, id: &str, path: &Path, format: Format) -> Result<()> {
         let task = self.task(id)?;
         let (audio, cues, _) = self.mix(&task)?;
-        self.write_output(&audio, &cues, path, format, task.subtitles)
+        self.write_output(audio, &cues, path, format, task.subtitles)
     }
 
     /// Delete the cached audio of finished tasks; returns the bytes freed.
@@ -608,10 +609,11 @@ impl Studio {
             Some(path) => path.clone(),
             None => free_path(&self.output_dir(), &task.title, task.format.extension()),
         };
-        self.write_output(&audio, &cues, &output, task.format, task.subtitles)?;
+        let seconds = audio.len() as f32 / SAMPLE_RATE as f32;
+        self.write_output(audio, &cues, &output, task.format, task.subtitles)?;
         self.update(&task.id, |t| {
             t.output = Some(output);
-            t.seconds = audio.len() as f32 / SAMPLE_RATE as f32;
+            t.seconds = seconds;
             t.late_cues = late;
             t.render_seconds += started.elapsed().as_secs_f32();
         })?;
@@ -656,12 +658,15 @@ impl Studio {
         Ok((out, cues, late))
     }
 
-    fn write_output(&self, audio: &[f32], cues: &[Cue], path: &Path, format: Format, subtitles: bool) -> Result<()> {
-        let kbps = self.settings().kbps;
+    fn write_output(&self, mut audio: Vec<f32>, cues: &[Cue], path: &Path, format: Format, subtitles: bool) -> Result<()> {
+        let Settings { kbps, loudness, .. } = self.settings();
+        if let Some(target) = loudness.lufs() {
+            loudness::set(&mut audio, target);
+        }
         match format {
-            Format::Wav => audio::write_wav(path, audio)?,
-            Format::Mp3 => encode::encode(audio, path, Compressed::Mp3, kbps)?,
-            Format::M4a => encode::encode(audio, path, Compressed::M4a, kbps)?,
+            Format::Wav => audio::write_wav(path, &audio)?,
+            Format::Mp3 => encode::encode(&audio, path, Compressed::Mp3, kbps)?,
+            Format::M4a => encode::encode(&audio, path, Compressed::M4a, kbps)?,
         }
         if subtitles {
             fs::write(path.with_extension("srt"), srt::format(cues))?;
@@ -790,7 +795,7 @@ fn text_groups(blocks: &[TaskBlock]) -> Vec<Vec<TaskBlock>> {
 }
 
 fn short_title(text: &str) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = without_cues(text).split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(TITLE_CHARS) {
         Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
         None => line,
@@ -838,6 +843,11 @@ mod tests {
         assert_eq!(name("Tập 1: \"Mở đầu\"?", "mp3"), "Tập 1 Mở đầu (2).mp3");
         assert_eq!(name("..", "wav"), "audio.wav");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn titles_leave_out_the_sounds() {
+        assert_eq!(short_title("[cười] Chào  anh"), "Chào anh");
     }
 
     #[test]

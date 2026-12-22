@@ -24,7 +24,7 @@ use vieneu_core::voice::Voice;
 use crate::audio::{self, levels, millis, SAMPLE_WINDOW};
 use crate::dictionary::Dictionary;
 use crate::lang::{detect, Lang};
-use crate::markup::{pieces, Piece};
+use crate::markup::{pieces, without_cues, Piece};
 use crate::script::Emotion;
 use crate::srt::Cue;
 use crate::voices::{Source, Voices};
@@ -117,7 +117,7 @@ fn chunk_text(text: &str) -> Plan {
 fn language_runs(text: &str) -> Vec<(Lang, String)> {
     let mut runs: Vec<(Lang, String)> = Vec::new();
     for sentence in split_into_sentences(text) {
-        let lang = detect(&sentence);
+        let lang = detect(&without_cues(&sentence));
         match runs.last_mut() {
             Some((last, run)) if *last == lang => {
                 run.push(' ');
@@ -243,7 +243,7 @@ impl Renderer {
                     };
                     let runs = match &block.english_voice {
                         Some(_) => language_runs(&speech),
-                        None => vec![(detect(&speech), speech)],
+                        None => vec![(detect(&without_cues(&speech)), speech)],
                     };
                     for (lang, run) in runs {
                         let reader = match (&block.english_voice, lang) {
@@ -251,6 +251,11 @@ impl Renderer {
                             _ => main.clone(),
                         };
                         let pocket = matches!(reader, Reader::Pocket(_));
+                        // The English engine would read the cues out loud.
+                        let run = if pocket { without_cues(&run) } else { run };
+                        if !run.chars().any(char::is_alphanumeric) {
+                            continue;
+                        }
                         if pocket && lang == Lang::Vi && run.chars().any(char::is_alphabetic) {
                             bail!("ENGLISH_VOICE_ONLY: {}", run.chars().take(60).collect::<String>());
                         }
@@ -468,7 +473,10 @@ fn assemble(parts: &[Part], takes: &mut [Option<Vec<f32>>], chunks: &[Chunk]) ->
             Part::Chunk(order) => {
                 let start_ms = millis(audio.len());
                 audio.extend(takes[*order].take().unwrap_or_default());
-                cues.push(Cue { start_ms, end_ms: millis(audio.len()), text: chunks[*order].shown.clone() });
+                let text = without_cues(&chunks[*order].shown);
+                if !text.is_empty() {
+                    cues.push(Cue { start_ms, end_ms: millis(audio.len()), text });
+                }
             }
         }
     }

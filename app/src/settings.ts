@@ -1,6 +1,6 @@
 // The pronunciation dictionary page and the settings page.
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Entry, type Settings } from "./api";
+import { api, type Entry, type Loudness, type Settings } from "./api";
 import { installCard } from "./home";
 import { app, refresh, saveSettings } from "./state";
 import {
@@ -97,6 +97,8 @@ export function settingsPage(onengines: () => void) {
         h("div", { class: "row wrap grow" },
           field("Chất lượng MP3 và M4A", select(String(s.kbps), [["128", "128 kbps"], ["192", "192 kbps"], ["256", "256 kbps"], ["320", "320 kbps"]], (v) => set({ kbps: Number(v) })),
             "M4A tối đa 192 kbps"),
+          field("Độ to của tệp", select<Loudness>(s.loudness, [["podcast", "Sách nói, podcast (−16 LUFS)"], ["video", "YouTube, TikTok (−14 LUFS)"], ["keep", "Giữ nguyên"]], (loudness) => set({ loudness })),
+            "Áp dụng cho tệp xuất từ lúc này"),
           slider("Tăng tốc tối đa khi lồng SRT", { min: 1, max: 2, step: 0.05, value: s.maxFit, show: times }, (v) => set({ maxFit: v })).el)),
       h("section", { class: "card" },
         h("div", { class: "row between" }, h("h2", {}, "Hiệu năng"),
