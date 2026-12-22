@@ -14,6 +14,7 @@ pub mod markup;
 pub mod paths;
 pub mod render;
 pub mod script;
+pub mod shush;
 pub mod srt;
 pub mod store;
 pub mod studio;

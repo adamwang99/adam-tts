@@ -213,6 +213,7 @@ export function scriptPage() {
                 h("li", {}, "Dòng không ghi tên là lời của người vừa nói."),
                 h("li", {}, "Biểu cảm đặt trong ngoặc sau tên. Chậm rãi và nói thầm dùng được ngay."),
                 h("li", {}, "[cười], [thở dài], [hắng giọng] trong lời thoại thêm tiếng thật vào giọng Việt."),
+                h("li", {}, "Suỵt ở đầu câu thành tiếng hơi gió. Gõ suyyyt để kéo dài."),
                 h("li", {}, "App nhớ giọng của từng nhân vật cho lần sau."))])),
           people, list, area, hint,
           h("div", { class: "row between" },

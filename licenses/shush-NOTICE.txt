@@ -1,0 +1,6 @@
+Breath sounds (crates/studio-core/assets/shush-*.pcm)
+
+Made with VoxCPM2 by OpenBMB, https://huggingface.co/openbmb/VoxCPM2
+  Licence of the model: Apache-2.0
+  No recording of a person was used as a reference.
+  Changes: cut, filtered, levelled; the long ones are extended.

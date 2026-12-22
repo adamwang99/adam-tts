@@ -53,7 +53,7 @@ export function results() {
   };
 }
 
-const SOUNDS = ["cười", "thở dài", "hắng giọng"];
+const SOUNDS = ["cười", "thở dài", "hắng giọng", "suỵt"];
 
 /** Puts a sound the voice makes at the cursor; `target` is the text being edited. */
 export function soundPicker(target: () => HTMLTextAreaElement | null) {
@@ -152,6 +152,7 @@ export function textPage() {
               h("li", {}, "Dấu || tách nội dung thành nhiều tệp."),
               h("li", {}, "[nghỉ 0.5s] chèn khoảng lặng đúng 0,5 giây."),
               h("li", {}, "[cười], [thở dài], [hắng giọng] thêm tiếng thật vào giọng Việt. Giọng tiếng Anh bỏ qua."),
+              h("li", {}, "Suỵt ở đầu câu thành tiếng hơi gió. Gõ suyyyt để kéo dài."),
               h("li", {}, "Ctrl + Enter để tạo nhanh."),
               h("li", {}, "Từ đọc chưa đúng: thêm vào Từ điển phát âm.")))),
           area,

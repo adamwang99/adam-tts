@@ -26,6 +26,7 @@ use crate::dictionary::Dictionary;
 use crate::lang::{detect, Lang};
 use crate::markup::{pieces, without_cues, Piece};
 use crate::script::Emotion;
+use crate::shush;
 use crate::srt::Cue;
 use crate::voices::{Source, Voices};
 use crate::{Precision, SAMPLE_RATE};
@@ -102,6 +103,7 @@ struct Chunk {
 enum Part {
     Chunk(usize),
     Silence(u64),
+    Shush { female: bool, long: bool },
 }
 
 /// Sentence-aligned chunks of raw text and the gap after each.
@@ -227,16 +229,24 @@ impl Renderer {
             let mut parts = Vec::new();
             let text: String = block.text.nfc().collect();
             let main = reader(&block.voice)?;
+            let female = !voices.is_male(&block.voice);
             let slow = block.emotion == Some(Emotion::Slow);
             let pause = |ms: u64| if slow { (ms as f32 * SLOW_PAUSES) as u64 } else { ms };
             for paragraph in text.split(['\r', '\n']).filter(|p| !p.trim().is_empty()) {
-                if matches!(parts.last(), Some(Part::Chunk(_))) {
+                if matches!(parts.last(), Some(Part::Chunk(_) | Part::Shush { .. })) {
                     parts.push(Part::Silence(pause(tuning.paragraph_pause)));
                 }
                 for piece in pieces(paragraph) {
                     let speech = match piece {
                         Piece::Pause(ms) => {
                             parts.push(Part::Silence(ms));
+                            continue;
+                        }
+                        Piece::Shush { long } => {
+                            if matches!(parts.last(), Some(Part::Chunk(_) | Part::Shush { .. })) {
+                                parts.push(Part::Silence(pause(tuning.sentence_pause)));
+                            }
+                            parts.push(Part::Shush { female, long });
                             continue;
                         }
                         Piece::Speech(speech) => speech,
@@ -261,7 +271,9 @@ impl Renderer {
                         }
                         let plan = chunk_text(&run);
                         for (i, shown) in plan.chunks.into_iter().enumerate() {
-                            if matches!(parts.last(), Some(Part::Chunk(_))) {
+                            if matches!(parts.last(), Some(Part::Shush { .. })) {
+                                parts.push(Part::Silence(shush::GAP_MS));
+                            } else if matches!(parts.last(), Some(Part::Chunk(_))) {
                                 let gap = if i == 0 { Gap::Sentence } else { plan.gaps[i - 1] };
                                 parts.push(Part::Silence(match gap {
                                     Gap::Minor => pause(MINOR_PAUSE_MS),
@@ -286,7 +298,8 @@ impl Renderer {
             }
             layout.push(parts);
         }
-        if chunks.is_empty() {
+        let breaths = layout.iter().flatten().any(|part| matches!(part, Part::Shush { .. }));
+        if chunks.is_empty() && !breaths {
             bail!("NOTHING_TO_READ");
         }
         if chunks.iter().any(|c| matches!(c.reader, Reader::VieNeu(_))) {
@@ -470,6 +483,7 @@ fn assemble(parts: &[Part], takes: &mut [Option<Vec<f32>>], chunks: &[Chunk]) ->
     for part in parts {
         match part {
             Part::Silence(ms) => audio.extend(audio::silence(*ms)),
+            Part::Shush { female, long } => audio.extend(shush::breath(*female, *long)),
             Part::Chunk(order) => {
                 let start_ms = millis(audio.len());
                 audio.extend(takes[*order].take().unwrap_or_default());

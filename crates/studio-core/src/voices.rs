@@ -192,6 +192,10 @@ impl Voices {
         all
     }
 
+    pub fn is_male(&self, id: &str) -> bool {
+        self.list().iter().any(|v| v.id == id && v.gender == "male")
+    }
+
     pub fn source(&self, id: &str) -> Result<Source> {
         if let Some(key) = id.strip_prefix(ENGLISH_PREFIX) {
             let voice = ENGLISH.iter().find(|v| v.key == key).with_context(|| format!("unknown voice {id}"))?;
