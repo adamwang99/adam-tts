@@ -19,7 +19,7 @@ const until = async (what, seconds, probe) => {
 
 mkdirSync("proof", { recursive: true });
 const setup = resolve("installer", readdirSync("installer").find((f) => f.endsWith("-setup.exe")));
-const home = join(process.env.LOCALAPPDATA, "Chicken TTS"), exe = join(home, "chicken-tts.exe");
+const home = join(process.env.LOCALAPPDATA, "Adam TTS"), exe = join(home, "adam-tts.exe");
 execFileSync(setup, ["/S"]);
 await until("install", 120, () => existsSync(exe));
 check("installed", true, readdirSync(home).join(", "));
@@ -29,7 +29,7 @@ check("licences installed", existsSync(join(home, "LICENSE.md")) && existsSync(j
 const missing = () => [...new Set(readFileSync(exe).toString("latin1").match(/\b[\w-]+\.dll(?=\0)/gi))]
   .filter((dll) => !/^api-ms|^ext-ms/i.test(dll) && ![home, "C:/Windows/System32"].some((folder) => existsSync(join(folder, dll))));
 // This machine runs everything elevated, where WebView2 listens to policies only.
-execFileSync("reg", ["add", "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", "chicken-tts.exe", "/d", "--remote-debugging-port=9333", "/f"]);
+execFileSync("reg", ["add", "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", "adam-tts.exe", "/d", "--remote-debugging-port=9333", "/f"]);
 // A fresh Windows has no C++ runtime; the program must bring its own.
 for (const dll of ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"]) {
   const file = `C:\\Windows\\System32\\${dll}`;
@@ -40,7 +40,7 @@ for (const dll of ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcrunt
 }
 const start = () => spawn(exe, { stdio: "ignore" })
   .on("exit", (code) => code && console.log(`program ended with 0x${code.toString(16)}; not on this Windows:`, missing().join(", ")));
-const running = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq chicken-tts.exe", "/NH"]).toString().split("chicken-tts.exe").length - 1;
+const running = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq adam-tts.exe", "/NH"]).toString().split("adam-tts.exe").length - 1;
 start();
 /** The whole screen, for what the page itself cannot show: error boxes of Windows. */
 const screen = () => execFileSync("powershell", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -48,7 +48,7 @@ const screen = () => execFileSync("powershell", ["-NoProfile", "-Command", `Add-
   $picture = New-Object Drawing.Bitmap $size.Width, $size.Height
   [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $size.Size)
   $picture.Save("$pwd/proof/screen.png")
-  Get-Process | Where-Object { $_.MainWindowTitle -or $_.Name -match "chicken|webview" } | Format-Table Id, Name, MainWindowTitle | Out-String`]).toString();
+  Get-Process | Where-Object { $_.MainWindowTitle -or $_.Name -match "adam-tts|webview" } | Format-Table Id, Name, MainWindowTitle | Out-String`]).toString();
 process.on("uncaughtException", (error) => {
   console.log("FAIL", error.message, "\nnot on this Windows:", missing().join(", "), screen());
   process.exit(1);
@@ -86,11 +86,11 @@ let boot = await until("voice download", 1200, async () => {
   return now.vietnamese.installed && now.english.installed && now;
 });
 check("voices downloaded", true, `${((boot.vietnamese.bytes + boot.english.bytes) / 1e6).toFixed(0)} MB`);
-check("no Vietnamese preset voices", boot.voices.every((v) => v.kind === "english"), `${boot.voices.length} voices`);
+check("no trial voices", boot.voices.length > 200 && boot.voices.every((v) => v.kind === "english" || v.kind === "donated"), `${boot.voices.length} voices`);
 
 const voice = boot.voices[0].id;
 const [task] = await call("create_task", { request: { title: "hello", kind: "text", tuning: boot.settings.tuning, englishVoice: null, format: "mp3", subtitles: false,
-  blocks: [{ text: "Good morning, and welcome. This sentence was read on a clean computer.", voice, speed: 1, pauseMs: 300 }] } });
+  blocks: [{ text: "Xin chào, câu này được đọc trên một máy mới. Good morning, and welcome.", voice, speed: 1, pauseMs: 300 }] } });
 const read = await until("reading", 300, async () => (await call("boot")).tasks.find((t) => t.id === task && ["done", "failed"].includes(t.status)));
 check("read aloud", read.status === "done" && existsSync(read.output) && statSync(read.output).size > 5000, `${read.seconds} s ${read.error ?? ""}`);
 if (read.output) copyFileSync(read.output, "proof/hello.mp3");
@@ -100,7 +100,7 @@ start();
 await sleep(5000);
 check("second start opens no second program", running() === 1, `${running()} running`);
 
-execFileSync("taskkill", ["/IM", "chicken-tts.exe", "/F"]);
+execFileSync("taskkill", ["/IM", "adam-tts.exe", "/F"]);
 await sleep(2000);
 execFileSync(join(home, "uninstall.exe"), ["/S"]);
 await until("uninstall", 60, () => !existsSync(exe));

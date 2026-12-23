@@ -1,5 +1,6 @@
 // Small DOM toolkit: element builder, icons, toasts, dialogs, form controls.
 import { errorText } from "./api";
+import { offerPro, reasonIn } from "./upgrade";
 
 type Child = Node | string | number | null | undefined | false | Child[];
 type Props = Record<string, unknown>;
@@ -34,6 +35,7 @@ const ICONS = {
   home: "M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5M10 20v-5.5h4V20",
   speak: "M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10v4",
   script: "M4 5h11v8H8l-4 3.5zM18 9h2v10.5L16.5 17H10",
+  batch: "M4 5h16v4H4zM4 11h16v4H4zM4 17h16v3H4zM7.500 7h.010M7.500 13h.010",
   srt: "M3 5.5h18v13H3zM6.5 11h3M12 11h5.5M6.5 14.5H12M14.5 14.5h3",
   voices: "M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20c.4-3.6 3-5.5 6.5-5.5s6.100 1.900 6.500 5.500M16.500 5.500a6 6 0 0 1 0 6M19.300 3.500a9.500 9.500 0 0 1 0 10",
   clone: "M12 14.5a3.500 3.500 0 0 0 3.500-3.500V6.500a3.500 3.500 0 0 0-7 0V11a3.500 3.500 0 0 0 3.500 3.500ZM5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21M8.500 21h7",
@@ -50,10 +52,13 @@ const ICONS = {
   close: "m6 6 12 12M18 6 6 18",
   redo: "M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 3.500v4h-4",
   stop: "M6.500 6.500h11v11h-11z",
+  power: "M12 3v8M7.2 6.2a7.500 7.500 0 1 0 9.600 0",
   save: "M12 4v11M7.500 10.500 12 15l4.500-4.500M4.500 19.500h15",
   edit: "m5 19 .800-3.800L16 5l3 3L8.800 18.200zM14 7l3 3",
   up: "m6 14.500 6-6 6 6",
   down: "m6 9.500 6 6 6-6",
+  previous: "m14.500 6-6 6 6 6",
+  next: "m9.500 6 6 6-6 6",
   info: "M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17ZM12 11v5.500M12 7.500v.500",
   check: "m5 12.500 4.500 4.500L19 7.500",
   clock: "M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17ZM12 7.500V12l3 2",
@@ -105,7 +110,9 @@ export async function attempt(action: () => Promise<unknown>): Promise<boolean> 
     await action();
     return true;
   } catch (error) {
-    toast(errorText(error), "error");
+    const reason = reasonIn(String(error));
+    if (reason) offerPro(reason);
+    else toast(errorText(error), "error");
     return false;
   }
 }

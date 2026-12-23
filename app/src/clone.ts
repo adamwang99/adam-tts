@@ -8,6 +8,7 @@ import {
   attempt, button, confirmDialog, dec, details, dialog, duration, empty, field, h, icon, iconButton, segmented, select,
   toast,
 } from "./ui";
+import { offerPro } from "./upgrade";
 import { voiceList } from "./voices";
 
 // ---- library ----
@@ -35,6 +36,9 @@ export function voicesPage(use: (id: string) => void, startClone: () => void) {
     if (event.type === "cloned") list.paint();
   });
   const credits = () => h("div", {},
+    h("p", {}, "Giọng đọc cả tiếng Việt và tiếng Anh: clone từ mẫu do tình nguyện viên hiến cho dự án Unmute Voice Donation của Kyutai, giấy phép CC0, dùng thương mại được. Tên trong app do chúng tôi đặt."),
+    h("details", {}, h("summary", {}, "Tên mẫu gốc của từng giọng"),
+      h("ul", {}, app.voices.filter((v) => v.kind === "donated").map((v) => h("li", {}, `${v.name}: ${v.credit}`)))),
     h("p", {}, "Giọng tiếng Anh do Kyutai phát hành, dùng thương mại được khi ghi nguồn:"),
     h("ul", {}, app.voices.filter((v) => v.kind === "english").map((v) => h("li", {}, `${v.name}: ${v.credit} (${v.licence})`))),
     h("p", {}, "Hình đại diện: Toon Head của Johan Melin (CC BY 4.0, có đổi màu), Avataaars của Pablo Stanley, Fluent Emoji của Microsoft (MIT)."));
@@ -42,7 +46,7 @@ export function voicesPage(use: (id: string) => void, startClone: () => void) {
     h("header", { class: "page-head" }, h("h1", {}, "Thư viện giọng"), h("div", { class: "row" },
       details("Nguồn giọng", credits), button("Clone giọng mới", "clone", startClone, "primary"))),
     app.voices.some((v) => v.kind === "trial") &&
-      h("p", { class: "notice" }, "Các giọng Việt có sẵn chỉ để dùng thử: người đọc gốc chưa cấp quyền bằng văn bản. Video bán hàng nên dùng giọng clone của chính bạn."),
+      h("p", { class: "notice" }, "Các giọng trong nhóm Dùng thử chỉ để thử: người đọc gốc chưa cấp quyền bằng văn bản. Video bán hàng nên dùng giọng clone của chính bạn."),
     h("section", { class: "card" }, list.el));
   return { el, show: list.paint };
 }
@@ -316,18 +320,27 @@ export function clonePage(use: (id: string) => void) {
   }
 
   paint();
+  const steps = h("div", { class: "stack" },
+    h("section", { class: "card" },
+      h("h2", {}, "1. Giọng mẫu"),
+      h("p", {}, "Đọc tự nhiên khoảng 8 đến 15 giây, ví dụ:"),
+      h("blockquote", {}, READING),
+      h("div", { class: "row wrap" }, record, recordClock, button("Chọn tệp có sẵn", "file", () => void pickFile())),
+      sampleInfo),
+    step2, step3);
+  const full = h("section", { class: "card" }, empty("clone", "Bản miễn phí giữ một giọng clone",
+    "Muốn tạo giọng khác, hãy xoá giọng cũ trong Thư viện giọng.", button("Xem bản Pro", null, () => offerPro("PRO_CLONE"))));
+  const checkRoom = () => {
+    full.hidden = app.pro || app.voices.filter((v) => v.kind === "clone").length < app.freeClones;
+    steps.hidden = !full.hidden;
+  };
+  checkRoom();
+
   const ready = app.vietnamese.installed;
   const el = h("div", { class: "page narrow" },
     h("header", { class: "page-head" }, h("h1", {}, "Clone giọng")),
     !ready
       ? h("section", { class: "card" }, empty("clone", "Cần bộ giọng tiếng Việt", "Tải bộ giọng tiếng Việt trong Cài đặt để clone giọng."))
-      : h("div", { class: "stack" },
-          h("section", { class: "card" },
-            h("h2", {}, "1. Giọng mẫu"),
-            h("p", {}, "Đọc tự nhiên khoảng 8 đến 15 giây, ví dụ:"),
-            h("blockquote", {}, READING),
-            h("div", { class: "row wrap" }, record, recordClock, button("Chọn tệp có sẵn", "file", () => void pickFile())),
-            sampleInfo),
-          step2, step3));
-  return { el };
+      : [full, steps]);
+  return { el, show: checkRoom };
 }

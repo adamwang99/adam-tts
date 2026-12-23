@@ -1,13 +1,14 @@
 // Task rows, the task editor, and the page that lists them.
 import { save } from "@tauri-apps/plugin-dialog";
 import { api, errorText, type Status, type Task, type TaskKind } from "./api";
-import { emotionSelect } from "./cast";
+import { emotionSelect } from "./emotion";
 import { play, playControl } from "./player";
 import { app, isActive, progress, subscribe, task } from "./state";
 import {
   attempt, button, confirmDialog, dialog, duration, empty, h, icon, iconButton, num, segmented, slider, times, toast, when,
   type IconName,
 } from "./ui";
+import { offerPro } from "./upgrade";
 import { voiceButton } from "./voices";
 
 const STATUS: Record<Status, string> = {
@@ -180,6 +181,7 @@ export function tasksPage() {
       ...(stoppable.length > 1
         ? [button("Dừng tất cả", "stop", () => stoppable.forEach((t) => void attempt(() => api.cancelTask(t.id))))]
         : []),
+      ...(stoppable.length ? [button("Tắt máy khi xong hết", "power", () => offerPro("PRO_SHUTDOWN"), "locked")] : []),
       button("Mở thư mục xuất", "folder", () => void attempt(() => api.reveal(null))));
   }
 

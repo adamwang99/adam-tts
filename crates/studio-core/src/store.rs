@@ -1,14 +1,15 @@
 //! Saved state: tasks, settings, the pronunciation dictionary and daily totals.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::emotion::Emotion;
 use crate::loudness::Loudness;
 use crate::paths::{write_atomic, Paths};
 use crate::render::Tuning;
-use crate::script::Emotion;
 use crate::srt::Cue;
 use crate::Precision;
 
@@ -109,6 +110,12 @@ pub struct Task {
     pub late_cues: usize,
 }
 
+impl Task {
+    pub fn is_active(&self) -> bool {
+        matches!(self.status, Status::Queued | Status::Running)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PrecisionChoice {
@@ -156,6 +163,10 @@ pub struct Settings {
     pub speed: f32,
     pub accepted_terms: bool,
     pub cast: Vec<Character>,
+    /// Look for a new version from time to time.
+    pub check_updates: bool,
+    /// Hold off sleep while something is being read.
+    pub keep_awake: bool,
 }
 
 impl Default for Settings {
@@ -178,6 +189,8 @@ impl Default for Settings {
             speed: 1.0,
             accepted_terms: false,
             cast: Vec::new(),
+            check_updates: true,
+            keep_awake: true,
         }
     }
 }
@@ -225,7 +238,7 @@ pub fn load_tasks(paths: &Paths) -> Vec<Task> {
         .collect();
     for task in &mut tasks {
         // The app closed in the middle of these; finished blocks are kept.
-        if matches!(task.status, Status::Queued | Status::Running) {
+        if task.is_active() {
             task.status = Status::Cancelled;
         }
     }
@@ -233,6 +246,67 @@ pub fn load_tasks(paths: &Paths) -> Vec<Task> {
     tasks
 }
 
+/// The last copy made by `keep_copy`.
+pub const BEFORE_UPDATE: &str = "before-update";
+
+/// Copy what cannot be downloaded or made again, except the audio: settings,
+/// dictionary, cloned voices and the texts of the tasks. An update does not
+/// touch the data; this is for a new version that reads it wrongly.
+pub fn keep_copy(paths: &Paths) -> anyhow::Result<()> {
+    let is_json = |p: &Path| p.extension().is_some_and(|e| e == "json");
+    let part = paths.root.join(format!("{BEFORE_UPDATE}.part"));
+    let _ = fs::remove_dir_all(&part);
+    fs::create_dir_all(part.join("voices"))?;
+    for entry in fs::read_dir(&paths.root)?.flatten().filter(|e| is_json(&e.path())) {
+        fs::copy(entry.path(), part.join(entry.file_name()))?;
+    }
+    for entry in fs::read_dir(paths.voices()).into_iter().flatten().flatten().filter(|e| e.path().is_file()) {
+        fs::copy(entry.path(), part.join("voices").join(entry.file_name()))?;
+    }
+    for entry in fs::read_dir(paths.tasks()).into_iter().flatten().flatten() {
+        let task = entry.path().join("task.json");
+        if task.is_file() {
+            let folder = part.join("tasks").join(entry.file_name());
+            fs::create_dir_all(&folder)?;
+            fs::copy(task, folder.join("task.json"))?;
+        }
+    }
+    let kept = paths.root.join(BEFORE_UPDATE);
+    if kept.exists() {
+        fs::remove_dir_all(&kept)?;
+    }
+    fs::rename(part, kept)?;
+    Ok(())
+}
+
 pub fn save_task(paths: &Paths, task: &Task) -> anyhow::Result<()> {
     write_atomic(&paths.tasks().join(&task.id).join("task.json"), &serde_json::to_vec(task)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_before_an_update_holds_what_cannot_be_made_again() {
+        let paths = Paths { root: std::env::temp_dir().join(format!("chicken-copy-{}", std::process::id())) };
+        let put = |name: &str, text: &str| write_atomic(&paths.root.join(name), text.as_bytes()).unwrap();
+        let kept = |name: &str| fs::read_to_string(paths.root.join(BEFORE_UPDATE).join(name)).ok();
+        for name in ["settings.json", "voices/a.json", "voices/a.wav", "tasks/t1/task.json", "tasks/t1/block-0.wav", "models/m.bin"] {
+            put(name, "old");
+        }
+        keep_copy(&paths).unwrap();
+        put("settings.json", "new");
+        fs::remove_file(paths.root.join("voices/a.wav")).unwrap();
+        for name in ["settings.json", "voices/a.json", "voices/a.wav", "tasks/t1/task.json"] {
+            assert_eq!(kept(name).as_deref(), Some("old"), "{name}");
+        }
+        // Audio and models are large and can be made or downloaded again.
+        assert_eq!((kept("tasks/t1/block-0.wav"), kept("models/m.bin")), (None, None));
+
+        keep_copy(&paths).unwrap();
+        assert_eq!((kept("settings.json").as_deref(), kept("voices/a.wav")), (Some("new"), None));
+        assert!(!paths.root.join("before-update.part").exists());
+        fs::remove_dir_all(&paths.root).unwrap();
+    }
 }

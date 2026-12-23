@@ -19,7 +19,8 @@ function defaultPicture(v: Voice): string {
   const hash = [...v.id].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) >>> 0, 7);
   const side: Side = v.gender ? (v.gender === "male" ? "m" : "f") : hash % 2 ? "m" : "f";
   // Built-in voices take turns, so no two look alike until the drawings run out.
-  const at = v.kind === "clone" ? hash >>> 1 : app.voices.filter((o) => o.kind !== "clone" && o.gender === v.gender).indexOf(v);
+  const donated = v.kind === "donated";
+  const at = v.kind === "clone" ? hash >>> 1 : app.voices.filter((o) => o.kind !== "clone" && (o.kind === "donated") === donated && o.gender === v.gender).indexOf(v);
   return drawing(side, ORDER[at % PER_GENDER]);
 }
 

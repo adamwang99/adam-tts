@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod recover;
+mod update;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -8,15 +11,17 @@ use serde::Serialize;
 use studio_core::avatar::Avatars;
 use studio_core::clone::{self, Cleaning, Report};
 use studio_core::dictionary::Entry;
+use studio_core::edition;
+use studio_core::emotion::Emotion;
 use studio_core::lang::{detect, Lang};
+use studio_core::markup::without_cues;
 use studio_core::paths::Paths;
-use studio_core::script::{self, Emotion};
 use studio_core::store::{Days, Format, Settings, Task};
 use studio_core::studio::{CloneRequest, NewTask, Studio};
 use studio_core::voices::VoiceInfo;
 use studio_core::{audio, srt};
 use sysinfo::{Disks, System};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_opener::OpenerExt;
 use vieneu_core::import::import_document;
 
@@ -40,6 +45,10 @@ struct Engine {
 #[serde(rename_all = "camelCase")]
 struct Boot {
     version: &'static str,
+    pro: bool,
+    /// The longest file the free edition makes, in seconds.
+    free_seconds: f32,
+    free_clones: usize,
     vietnamese: Engine,
     english: Engine,
     settings: Settings,
@@ -60,6 +69,9 @@ fn boot(studio: Shared) -> Boot {
     let settings = studio.settings();
     Boot {
         version: env!("CARGO_PKG_VERSION"),
+        pro: studio.is_pro(),
+        free_seconds: edition::FREE_SECONDS,
+        free_clones: edition::FREE_CLONES,
         vietnamese,
         english,
         precision: format!("{:?}", settings.precision.resolve()).to_lowercase(),
@@ -275,14 +287,19 @@ fn read_srt(path: PathBuf) -> Reply<Vec<srt::Cue>> {
     srt::parse(&source).map_err(message)
 }
 
-#[tauri::command(async)]
-fn parse_script(text: String) -> Vec<script::Line> {
-    script::parse(&text)
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Detected {
+    lang: Lang,
+    /// Vietnamese typed without its marks.
+    unaccented: bool,
 }
 
 #[tauri::command(async)]
-fn detect_language(text: String) -> Lang {
-    detect(&text)
+fn detect_language(text: String) -> Detected {
+    // The names of sounds, as in `[cười]`, say nothing about the language.
+    let text = without_cues(&text);
+    Detected { lang: detect(&text), unaccented: studio_core::lang::is_unaccented_vietnamese(&text) }
 }
 
 /// Show a produced file in Explorer, or open the output folder.
@@ -300,6 +317,17 @@ fn reveal(app: AppHandle, studio: Shared, path: Option<PathBuf>) -> Reply<()> {
     let folder = studio.output_dir();
     fs::create_dir_all(&folder).map_err(message)?;
     app.opener().open_path(folder.to_string_lossy(), None::<&str>).map_err(message)
+}
+
+/// Pages the app may open in the browser; nothing else.
+const SITES: [&str; 3] = ["https://adamusesai.com/", "https://www.facebook.com/", "https://github.com/adamwang99"];
+
+#[tauri::command(async)]
+fn open_site(app: AppHandle, url: String) -> Reply<()> {
+    if !SITES.iter().any(|site| url.starts_with(site)) {
+        return Err("not a page of this app".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(message)
 }
 
 #[derive(Serialize)]
@@ -350,9 +378,10 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
-            let studio = Studio::start(Paths::locate(), move |event| {
+            let studio = Studio::start_licensed(Paths::locate(), move |event| {
                 // The window is gone only during shutdown, when nobody listens.
                 let _ = handle.emit("studio", event);
             })?;
@@ -369,6 +398,8 @@ fn main() {
             }
             app.manage(studio);
             app.manage(Mutex::new(System::new()));
+            app.manage(update::Found::default());
+            app.manage(update::Package::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -399,13 +430,26 @@ fn main() {
             read_documents,
             list_documents,
             read_srt,
-            parse_script,
             detect_language,
             reveal,
+            open_site,
             machine,
+            update::check_update,
+            update::download_update,
+            update::install_update,
+            recover::find_old_data,
+            recover::inspect_old_data,
+            recover::restore_old_data,
+            recover::keep_old_data,
+            recover::remove_old_data,
         ])
-        .run(tauri::generate_context!())
-        .expect("the app window could not start");
+        .build(tauri::generate_context!())
+        .expect("the app window could not start")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                update::install_on_exit(app);
+            }
+        });
 }
 
 #[cfg(test)]

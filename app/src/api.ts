@@ -1,6 +1,7 @@
 // Typed bridge to the Rust side.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { reasonIn, reasonText } from "./upgrade";
 
 export type Gender = "male" | "female" | "";
 export type Cleaning = "off" | "light" | "medium" | "strong";
@@ -9,12 +10,22 @@ export type Loudness = "keep" | "podcast" | "video";
 export type TaskKind = "text" | "script" | "srt";
 export type Status = "queued" | "running" | "done" | "failed" | "cancelled";
 
+/** What a voice may suit, picked from its measurements. */
+export type Work = "story" | "news" | "ads" | "blog";
+
 export interface Voice {
   id: string;
+  code: string;
   name: string;
-  kind: "clone" | "trial" | "english";
+  kind: "clone" | "donated" | "trial" | "english";
   gender: Gender;
   region: string;
+  accent: "" | "england" | "usa" | "scotland" | "canada";
+  /** "22" from the source of an English voice, "27–30" judged by ear. */
+  age: string;
+  pitch: "" | "low" | "mid" | "high";
+  tone: "" | "warm" | "bright";
+  uses: Work[];
   description: string;
   licence: string;
   credit: string;
@@ -25,6 +36,8 @@ export interface Tuning {
   temperature: number;
   sentencePause: number;
   paragraphPause: number;
+  /** The language of the whole text; null tells it sentence by sentence. */
+  lang: "vi" | "en" | null;
 }
 
 export interface Cue {
@@ -34,14 +47,6 @@ export interface Cue {
 }
 
 export type Emotion = "slow" | "whisper" | "happy" | "excited" | "angry" | "tired" | "breathless" | "afraid";
-
-/** One spoken line of a script; `unknown` is a mood the app does not have. */
-export interface ScriptLine {
-  name: string | null;
-  emotion: Emotion | null;
-  unknown: string | null;
-  text: string;
-}
 
 export interface Character {
   name: string;
@@ -111,6 +116,8 @@ export interface Settings {
   speed: number;
   acceptedTerms: boolean;
   cast: Character[];
+  checkUpdates: boolean;
+  keepAwake: boolean;
 }
 
 export interface Entry {
@@ -133,6 +140,10 @@ export interface Engine {
 
 export interface Boot {
   version: string;
+  pro: boolean;
+  /** The longest file the free edition makes, in seconds. */
+  freeSeconds: number;
+  freeClones: number;
   vietnamese: Engine;
   english: Engine;
   settings: Settings;
@@ -171,6 +182,34 @@ export interface Machine {
   diskFree: number;
 }
 
+export interface NewVersion {
+  version: string;
+  notes: string;
+  /** False for a portable copy, which has no installer to replace it. */
+  installable: boolean;
+}
+
+/** What an export holds, or what an import or a restore added. */
+export interface Summary {
+  projects: number;
+  voices: number;
+  favorites: number;
+  words: number;
+}
+
+/** Data of an earlier copy found somewhere else. */
+export interface OldData {
+  path: string;
+  /** In the private folder of a packaged app, beside a portable copy, or picked. */
+  place: "packaged" | "portable" | "chosen";
+  owner: string;
+  projects: number;
+  voices: number;
+  favorites: number;
+  models: boolean;
+  bytes: number;
+}
+
 export interface CloneRequest {
   name: string;
   gender: Gender;
@@ -191,7 +230,8 @@ export type StudioEvent =
   | { type: "cloneFailed"; message: string }
   | { type: "install"; bytes: number; total: number }
   | { type: "installed" }
-  | { type: "installFailed"; message: string };
+  | { type: "installFailed"; message: string }
+  | { type: "idle" };
 
 export const api = {
   boot: () => invoke<Boot>("boot"),
@@ -224,10 +264,22 @@ export const api = {
   readDocuments: (paths: string[]) => invoke<{ name: string; text: string }[]>("read_documents", { paths }),
   listDocuments: (folder: string) => invoke<string[]>("list_documents", { folder }),
   readSrt: (path: string) => invoke<Cue[]>("read_srt", { path }),
-  parseScript: (text: string) => invoke<ScriptLine[]>("parse_script", { text }),
+  detectLanguage: (text: string) => invoke<{ lang: "vi" | "en"; unaccented: boolean }>("detect_language", { text }),
   reveal: (path: string | null) => invoke<void>("reveal", { path }),
+  openSite: (url: string) => invoke<void>("open_site", { url }),
   machine: () => invoke<Machine>("machine"),
+  checkUpdate: () => invoke<NewVersion | null>("check_update"),
+  downloadUpdate: () => invoke<void>("download_update"),
+  installUpdate: () => invoke<void>("install_update"),
+  findOldData: () => invoke<OldData[]>("find_old_data"),
+  inspectOldData: (path: string) => invoke<OldData>("inspect_old_data", { path }),
+  restoreOldData: (path: string) => invoke<Summary>("restore_old_data", { path }),
+  keepOldData: (path: string) => invoke<void>("keep_old_data", { path }),
+  removeOldData: (path: string) => invoke<void>("remove_old_data", { path }),
 };
+
+export const onRestoreProgress = (handler: (done: number, total: number) => void) =>
+  listen<{ done: number; total: number }>("restore", (e) => handler(e.payload.done, e.payload.total));
 
 export const onStudioEvent = (handler: (event: StudioEvent) => void) =>
   listen<StudioEvent>("studio", (e) => handler(e.payload));
@@ -240,6 +292,18 @@ const MESSAGES: [string, string][] = [
   ["NOTHING_TO_READ", "Chưa có nội dung để đọc"],
   ["VOICE_MISSING", "Chưa có giọng để đọc. Hãy chọn giọng, hoặc vào Clone giọng để thêm giọng của bạn"],
   ["BUSY", "Tác vụ đang chạy, hãy đợi xong rồi đọc lại đoạn"],
+  ["STILL_WORKING", "App đang đọc hoặc đang tải. Hãy đợi xong rồi thử lại"],
+  ["UPDATE_CHECK", "Chưa kiểm tra được bản mới. Hãy xem lại kết nối mạng"],
+  ["UPDATE_DOWNLOAD", "Chưa cài được bản mới. App vẫn giữ bản đang dùng, hãy thử lại"],
+  ["PASSWORDS_DIFFER", "Hai lần gõ mật khẩu chưa giống nhau"],
+  ["SHORT_PASSWORD", "Mật khẩu cần ít nhất 8 ký tự"],
+  ["WRONG_PASSWORD", "Sai mật khẩu, hoặc tệp đã bị sửa"],
+  ["NOT_A_BACKUP", "Đây không phải tệp dữ liệu của Adam TTS"],
+  ["DAMAGED_BACKUP", "Tệp dữ liệu bị hỏng. Máy này chưa bị thay đổi gì"],
+  ["NO_OLD_DATA", "Thư mục này không có dữ liệu cũ của Adam TTS hay Chicken TTS"],
+  ["THIS_IS_CURRENT_DATA", "Đây là dữ liệu app đang dùng, không phải bản cũ"],
+  ["REMOVE_CANCELLED", "Đã giữ lại dữ liệu cũ"],
+  ["REMOVE_FAILED", "Chưa xoá được dữ liệu cũ. Hãy đóng bản cũ nếu còn mở, rồi thử lại"],
   ["NOT_UTF8", "Tệp SRT không phải UTF-8. Hãy lưu lại bằng Notepad với mã hoá UTF-8"],
   ["BAD_PICTURE", "Ảnh này không dùng được. Hãy thử ảnh khác"],
   ["UNKNOWN_FORMAT", "Chỉ lưu được WAV, MP3 hoặc M4A"],
@@ -251,6 +315,8 @@ const MESSAGES: [string, string][] = [
 
 export function errorText(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
+  const pro = reasonIn(raw);
+  if (pro) return reasonText(pro);
   const known = MESSAGES.find(([code]) => raw.includes(code));
   return known ? known[1] : raw;
 }

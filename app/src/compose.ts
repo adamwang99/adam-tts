@@ -5,9 +5,13 @@ import { optionsPanel } from "./options";
 import { subscribe, task, app } from "./state";
 import { taskRow } from "./tasks";
 import { attempt, button, details, duration, empty, h, num, select, times, toast } from "./ui";
+import { offerPro } from "./upgrade";
 
 const CHARS_PER_SECOND = 15;
 const DOCUMENTS = [{ name: "Văn bản", extensions: ["txt", "md", "docx", "pdf"] }];
+
+/** A warning for the free edition; the core has the last word. */
+const tooLong = (seconds: number) => (!app.pro && seconds > app.freeSeconds ? ` · quá ${app.freeSeconds / 60} phút của bản miễn phí` : "");
 
 export const estimate = (chars: number, speed: number) => duration(chars / CHARS_PER_SECOND / speed);
 
@@ -74,8 +78,8 @@ function insertAtCursor(area: HTMLTextAreaElement, text: string) {
 }
 
 export async function openDocuments(): Promise<{ name: string; text: string }[]> {
-  const paths = await open({ multiple: true, filters: DOCUMENTS });
-  return paths ? api.readDocuments(paths) : [];
+  const paths = await open({ multiple: app.pro, filters: DOCUMENTS });
+  return paths ? api.readDocuments([paths].flat()) : [];
 }
 
 export async function openFolder(): Promise<{ name: string; text: string }[]> {
@@ -88,24 +92,38 @@ export async function openFolder(): Promise<{ name: string; text: string }[]> {
 
 // ---- plain text ----
 
-const SAMPLE = "Chào mừng bạn đến với Chicken TTS.\nỨng dụng đọc văn bản ngay trên máy của bạn, không gửi nội dung đi đâu cả.\n[nghỉ 0.6s] Mỗi dòng là một đoạn, có thể đọc lại riêng từng đoạn nếu chưa ưng ý.";
+const SAMPLE = "Chào mừng bạn đến với Adam TTS.\nỨng dụng đọc văn bản ngay trên máy của bạn, không gửi nội dung đi đâu cả.\n[nghỉ 0.6s] Mỗi dòng là một đoạn, có thể đọc lại riêng từng đoạn nếu chưa ưng ý.";
 
 export function textPage() {
   const options = optionsPanel("text");
   const result = results();
   const title = h("input", { type: "text", placeholder: "Tên tệp (bỏ trống thì lấy câu đầu)", value: recall("text.title", ""), oninput: () => remember("text.title", title.value) });
   const count = h("span", { class: "muted tabular nowrap" });
+  const unaccented = h("p", { class: "notice", hidden: true },
+    "Nội dung có vẻ là tiếng Việt gõ không dấu, app dễ đọc sai. Nên thêm dấu, hoặc chọn Ngôn ngữ của bài: Tiếng Việt.");
+  let looking = 0;
+  /** Looks again a moment after typing stops. */
+  const lookForMarks = () => {
+    clearTimeout(looking);
+    looking = window.setTimeout(async () => {
+      const text = area.value.slice(0, 4000);
+      const seen = text.trim() ? await api.detectLanguage(text).catch(() => null) : null;
+      unaccented.hidden = !seen?.unaccented || app.settings.tuning.lang === "vi";
+    }, 600);
+  };
   const area = h("textarea", {
     class: "editor", placeholder: "Dán hoặc gõ nội dung vào đây…", spellcheck: false, "aria-label": "Nội dung cần đọc",
     oninput: () => {
       remember("text.body", area.value);
       paint();
+      lookForMarks();
     },
     onkeydown: (e: KeyboardEvent) => {
       if (e.key === "Enter" && e.ctrlKey) void create();
     },
   });
   area.value = recall("text.body", "");
+  lookForMarks();
 
   const go = button("Tạo giọng nói", "speak", () => void create(), "primary");
   const pause = select("", [["", "Chèn nghỉ"], ["0.3", "0,3 giây"], ["0.5", "0,5 giây"], ["1", "1 giây"], ["2", "2 giây"], ["3", "3 giây"]], (v) => {
@@ -116,7 +134,8 @@ export function textPage() {
   function paint() {
     const chars = area.value.length;
     const files = area.value.split("||").filter((p) => p.trim()).length;
-    count.textContent = `${num(chars)} ký tự · khoảng ${estimate(chars, app.settings.speed)}${files > 1 ? ` · ${files} tệp` : ""}`;
+    const long = tooLong(chars / CHARS_PER_SECOND / app.settings.speed);
+    count.textContent = `${num(chars)} ký tự · khoảng ${estimate(chars, app.settings.speed)}${files > 1 ? ` · ${files} tệp` : ""}${long}`;
     go.disabled = !area.value.trim();
   }
 
@@ -145,17 +164,18 @@ export function textPage() {
       h("div", { class: "stack" },
         h("section", { class: "card editor-card" },
           h("div", { class: "row wrap tools" }, title,
-            button("Mở tệp", "file", load(openDocuments)), button("Mở thư mục", "folder", load(openFolder)), pause, soundPicker(() => area),
-            button("Tách tệp", "plus", () => insertAtCursor(area, "\n||\n")),
+            button("Mở tệp", "file", load(openDocuments)), button("Mở thư mục", "folder", app.pro ? load(openFolder) : () => offerPro("PRO_BATCH")), pause, soundPicker(() => area),
+            button("Tách tệp", "plus", () => (app.pro ? insertAtCursor(area, "\n||\n") : offerPro("PRO_BATCH"))),
             details("Cách dùng", () => h("ul", {},
               h("li", {}, "Mỗi dòng là một đoạn và có thể đọc lại riêng."),
-              h("li", {}, "Dấu || tách nội dung thành nhiều tệp."),
+              app.pro && h("li", {}, "Dấu || tách nội dung thành nhiều tệp."),
               h("li", {}, "[nghỉ 0.5s] chèn khoảng lặng đúng 0,5 giây."),
               h("li", {}, "[cười], [thở dài], [hắng giọng] thêm tiếng thật vào giọng Việt. Giọng tiếng Anh bỏ qua."),
               h("li", {}, "Suỵt ở đầu câu thành tiếng hơi gió. Gõ suyyyt để kéo dài."),
               h("li", {}, "Ctrl + Enter để tạo nhanh."),
               h("li", {}, "Từ đọc chưa đúng: thêm vào Từ điển phát âm.")))),
           area,
+          unaccented,
           h("div", { class: "row between" }, h("div", { class: "row" }, count, button("Văn bản mẫu", null, () => {
             area.value = SAMPLE;
             area.dispatchEvent(new Event("input"));
@@ -195,7 +215,7 @@ export function srtPage() {
       return row;
     }) : [empty("srt", "Chưa có phụ đề", "Mở tệp SRT để lồng tiếng đúng mốc thời gian.", button("Mở tệp SRT", "file", () => void load()))]));
     const tight = list.querySelectorAll(".tight").length;
-    count.textContent = cues.length ? `${cues.length} câu · dài ${duration((cues.at(-1)?.endMs ?? 0) / 1000)}${tight ? ` · ${tight} câu có thể quá dài` : ""}` : "";
+    count.textContent = cues.length ? `${cues.length} câu · dài ${duration((cues.at(-1)?.endMs ?? 0) / 1000)}${tight ? ` · ${tight} câu có thể quá dài` : ""}${tooLong((cues.at(-1)?.endMs ?? 0) / 1000)}` : "";
     go.disabled = !cues.length;
   }
 

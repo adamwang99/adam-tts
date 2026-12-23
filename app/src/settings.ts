@@ -2,10 +2,15 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type Entry, type Loudness, type Settings } from "./api";
 import { installCard } from "./home";
+import { licenceCard } from "./licence";
+import { PRO_AGENTS, PRO_DATA } from "./pro";
+import { oldDataButton } from "./recover";
 import { app, refresh, saveSettings } from "./state";
 import {
-  attempt, button, bytes, confirmDialog, details, empty, field, h, iconButton, num, segmented, select, slider, times, toast,
+  attempt, button, bytes, confirmDialog, details, empty, field, h, iconButton, segmented, select, slider, times, toast, toggle,
 } from "./ui";
+import { updateCard } from "./update";
+import { offerPro } from "./upgrade";
 
 export function dictionaryPage() {
   let entries: Entry[] = app.dictionary.map((e) => ({ ...e }));
@@ -55,33 +60,18 @@ export const savedTheme = () => localStorage.getItem("theme") ?? "light";
 
 export function settingsPage(onengines: () => void) {
   const el = h("div", { class: "page narrow" });
-  const meters = h("div", { class: "meters" });
   const folder = h("code", {}, app.outputDir);
-  let timer: number | undefined;
-
-  const meter = (label: string, value: string, percent: number | null) =>
-    h("div", {}, h("div", { class: "row between" }, h("span", { class: "label" }, label), h("span", { class: "tabular" }, value)),
-      percent !== null && h("div", { class: "bar" }, h("i", { style: `width:${percent}%` })));
-
-  async function measure() {
-    if (el.hidden) return;
-    const m = await api.machine();
-    const memory = (m.memoryUsed / m.memoryTotal) * 100;
-    meters.replaceChildren(
-      meter("CPU", `${num(m.cpuPercent)}% · ${app.cores} luồng`, m.cpuPercent),
-      meter("RAM", `${bytes(m.memoryUsed)} / ${bytes(m.memoryTotal)}`, memory),
-      meter("App đang dùng", bytes(m.appMemory), null),
-      meter("Ổ đĩa còn trống", bytes(m.diskFree), null));
-  }
+  const agents = PRO_AGENTS?.();
 
   function paint() {
     const s = app.settings;
     const set = (change: Partial<Settings>) => saveSettings(change);
     const engines = app.vietnamese.installed && app.english.installed
       ? h("section", { class: "card" }, h("h2", {}, "Bộ giọng đọc"), h("p", { class: "muted" }, `Đã cài đủ tiếng Việt và tiếng Anh, ${bytes(app.vietnamese.bytes + app.english.bytes)}.`))
-      : installCard(() => void attempt(async () => { await refresh(); paint(); onengines(); }));
+      : installCard();
     el.replaceChildren(
       h("header", { class: "page-head" }, h("h1", {}, "Cài đặt")),
+      licenceCard(paint),
       engines,
       h("section", { class: "card" },
         h("h2", {}, "Xuất tệp"),
@@ -114,7 +104,9 @@ export function settingsPage(onengines: () => void) {
           paint();
           onengines();
         }))),
-        meters),
+        toggle("Giữ máy thức khi đang đọc", s.keepAwake, (on) => set({ keepAwake: on })),
+        h("small", { class: "muted" }, "Máy không ngủ khi còn bài trong hàng đợi. Màn hình vẫn tắt theo cài đặt của Windows.")),
+      ...(agents ? [agents] : []),
       h("section", { class: "card" },
         h("h2", {}, "Giao diện"),
         segmented(savedTheme(), [["light", "Sáng"], ["dark", "Tối"], ["system", "Theo Windows"]], setTheme).el),
@@ -126,22 +118,16 @@ export function settingsPage(onengines: () => void) {
             if (!(await confirmDialog("Dọn bản nháp", "Xoá bản nháp của các tác vụ đã xong? Muốn sửa một đoạn sau này, app sẽ đọc lại cả bài.", "Dọn"))) return;
             toast(`Đã giải phóng ${bytes(await api.cleanCache())}`);
           }))),
+        h("div", { class: "row between wrap" },
+          h("p", { class: "muted" }, "Mang dự án, giọng clone, giọng yêu thích và từ điển sang máy khác."),
+          h("div", { class: "row" }, PRO_DATA?.() ?? button("Xuất dữ liệu", "save", () => offerPro("PRO_DATA"), "locked"))),
+        h("div", { class: "row between wrap" },
+          h("p", { class: "muted" }, "Dữ liệu của bản cũ nằm ở thư mục khác, như bản chạy không cần cài? Chỉ cho app thư mục đó để khôi phục."),
+          oldDataButton()),
         h("small", { class: "muted" }, "Nơi lưu dữ liệu: ", h("code", {}, app.dataDir))),
-      h("section", { class: "card" },
-        h("h2", {}, "Giới thiệu"),
-        h("p", {}, `Chicken TTS ${app.version}. Mọi xử lý diễn ra trên máy của bạn.`),
-        h("small", { class: "muted" }, "Dùng VieNeu-TTS (Apache 2.0) và Pocket TTS của Kyutai (mã MIT, mô hình CC BY 4.0). Tệp xuất có ghi chú “AI-generated” trong thông tin tệp.")));
-    void measure();
+      ...(app.pro ? [] : [updateCard()]));
   }
 
   paint();
-  return {
-    el,
-    show: () => {
-      clearInterval(timer);
-      paint();
-      timer = window.setInterval(() => void measure().catch(() => clearInterval(timer)), 2000);
-    },
-    hide: () => clearInterval(timer),
-  };
+  return { el, show: paint };
 }

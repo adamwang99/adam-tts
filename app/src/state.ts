@@ -12,6 +12,18 @@ export interface Progress {
 /** Live progress by task; a missing total means the models are loading. */
 export const progress = new Map<string, Progress | "loading">();
 
+/** The download of the voice engines, while there is one. */
+export let download: { bytes: number; total: number } | null = null;
+
+const downloadListeners = new Set<() => void>();
+export const onDownload = (listener: () => void) => void downloadListeners.add(listener);
+
+export function setDownload(value: typeof download) {
+  const changed = !download !== !value;
+  download = value;
+  if (changed) downloadListeners.forEach((f) => f());
+}
+
 type Listener = (event: StudioEvent) => void;
 const listeners = new Set<Listener>();
 
@@ -47,6 +59,12 @@ function apply(event: StudioEvent) {
     case "progress":
       progress.set(event.task, { done: event.done, total: event.total });
       break;
+    case "install":
+      setDownload({ bytes: event.bytes, total: event.total });
+      break;
+    case "installFailed":
+      setDownload(null);
+      break;
     case "cloned":
       app.voices.unshift(event.voice);
       break;
@@ -69,9 +87,18 @@ export function usableVoices(): Voice[] {
   return app.voices.filter((v) => (v.kind === "english" ? app.english.installed : app.vietnamese.installed));
 }
 
+/** What the user says a text is written in; `null` lets the app tell. */
+export type Language = "vi" | "en" | null;
+
+/**
+ * Only the stock English voices are limited to one language: every other voice,
+ * clones included, reads both. So Vietnamese hides those, and English hides none.
+ */
+export const canRead = (v: Voice, language: Language) => language !== "vi" || v.kind !== "english";
+
 /** The voice used last, or a sensible first one. */
 export function defaultVoice(): string {
-  const usable = usableVoices();
+  const usable = usableVoices().filter((v) => canRead(v, app.settings.tuning.lang ?? null));
   return (usable.find((v) => v.id === app.settings.lastVoice) ?? usable.find((v) => v.kind !== "english") ?? usable[0])?.id ?? "";
 }
 

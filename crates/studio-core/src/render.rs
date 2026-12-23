@@ -23,9 +23,9 @@ use vieneu_core::voice::Voice;
 
 use crate::audio::{self, levels, millis, SAMPLE_WINDOW};
 use crate::dictionary::Dictionary;
+use crate::emotion::Emotion;
 use crate::lang::{detect, Lang};
 use crate::markup::{pieces, without_cues, Piece};
-use crate::script::Emotion;
 use crate::shush;
 use crate::srt::Cue;
 use crate::voices::{Source, Voices};
@@ -50,11 +50,14 @@ pub struct Tuning {
     /// Silence between sentences and paragraphs, in milliseconds.
     pub sentence_pause: u64,
     pub paragraph_pause: u64,
+    /// The language of the whole text, when the user says so. Without it
+    /// each sentence is told apart on its own.
+    pub lang: Option<Lang>,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self { temperature: 0.8, sentence_pause: 180, paragraph_pause: 450 }
+        Self { temperature: 0.8, sentence_pause: 180, paragraph_pause: 450, lang: None }
     }
 }
 
@@ -129,6 +132,17 @@ fn language_runs(text: &str) -> Vec<(Lang, String)> {
         }
     }
     runs
+}
+
+/// The runs a piece of speech is read in: all of it in the language the user
+/// chose, sentence by sentence when English sentences get their own voice,
+/// else all of it in the language it looks like.
+fn runs_for(chosen: Option<Lang>, english_voice: bool, speech: String) -> Vec<(Lang, String)> {
+    match chosen {
+        Some(lang) => vec![(lang, speech)],
+        None if english_voice => language_runs(&speech),
+        None => vec![(detect(&without_cues(&speech)), speech)],
+    }
 }
 
 /// VieNeu sometimes adds a word after an English sentence, or babbles. Such
@@ -251,10 +265,7 @@ impl Renderer {
                         }
                         Piece::Speech(speech) => speech,
                     };
-                    let runs = match &block.english_voice {
-                        Some(_) => language_runs(&speech),
-                        None => vec![(detect(&without_cues(&speech)), speech)],
-                    };
+                    let runs = runs_for(tuning.lang, block.english_voice.is_some(), speech);
                     for (lang, run) in runs {
                         let reader = match (&block.english_voice, lang) {
                             (Some(id), Lang::En) => reader(id)?,
@@ -528,6 +539,17 @@ mod tests {
     fn sentences_group_by_language() {
         let runs = language_runs("Xin chào anh. How are you today? I am fine. Cảm ơn nhé.");
         assert_eq!(runs.iter().map(|(l, _)| *l).collect::<Vec<_>>(), [Lang::Vi, Lang::En, Lang::Vi]);
+    }
+
+    #[test]
+    fn a_chosen_language_holds_for_the_whole_text() {
+        let text = || "Xin chào anh. How are you today?".to_string();
+        let langs = |runs: Vec<(Lang, String)>| runs.into_iter().map(|(l, _)| l).collect::<Vec<_>>();
+        assert_eq!(langs(runs_for(Some(Lang::Vi), true, text())), [Lang::Vi]);
+        assert_eq!(langs(runs_for(Some(Lang::En), false, text())), [Lang::En]);
+        assert_eq!(langs(runs_for(None, true, text())), [Lang::Vi, Lang::En]);
+        assert_eq!(langs(runs_for(None, false, "xin chao cac ban, toi la Nam".into())), [Lang::Vi]);
+        assert_eq!(langs(runs_for(None, false, "[cười] How are you today?".into())), [Lang::En], "a sound is not a word");
     }
 
     #[test]

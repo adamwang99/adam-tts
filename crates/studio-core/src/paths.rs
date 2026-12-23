@@ -15,8 +15,7 @@ impl Paths {
         if let Some(dir) = std::env::var_os("CHICKEN_TTS_DATA") {
             return Self { root: dir.into() };
         }
-        let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_path_buf()));
-        if let Some(dir) = beside.filter(|dir| dir.join("portable.txt").is_file()) {
+        if let Some(dir) = portable_folder() {
             return Self { root: dir.join("data") };
         }
         let base = std::env::var_os("LOCALAPPDATA")
@@ -24,6 +23,11 @@ impl Paths {
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         Self { root: base.join("ChickenTTS") }
+    }
+
+    /// Whether this copy runs from its own folder, without an installer.
+    pub fn is_portable() -> bool {
+        portable_folder().is_some()
     }
 
     pub fn models(&self) -> PathBuf {
@@ -44,6 +48,11 @@ impl Paths {
     pub fn default_output(&self) -> PathBuf {
         self.root.join("output")
     }
+}
+
+fn portable_folder() -> Option<PathBuf> {
+    let folder = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    folder.join("portable.txt").is_file().then_some(folder)
 }
 
 /// Write through a sibling temporary file, so a crash never leaves half a file.

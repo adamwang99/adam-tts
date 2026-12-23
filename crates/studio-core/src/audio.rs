@@ -13,7 +13,7 @@ pub const SAMPLE_WINDOW: usize = 50;
 const FRAME: usize = SAMPLE_RATE as usize / SAMPLE_WINDOW;
 const TARGET_DB: f32 = -20.0;
 const PEAK_CEILING: f32 = 0.89;
-const AI_NOTE: &str = "AI-generated speech. Made with Chicken TTS.";
+const AI_NOTE: &str = "AI-generated speech. Made with Adam TTS.";
 
 pub fn db(level: f32) -> f32 {
     20.0 * level.max(1e-7).log10()

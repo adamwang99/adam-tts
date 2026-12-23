@@ -1,13 +1,13 @@
 // The reading options shared by the text, script and subtitle pages.
 import type { Format, Tuning } from "./api";
-import { app, defaultVoice, saveSettings, voice } from "./state";
-import { field, h, select, secondsText, segmented, slider, times, toggle } from "./ui";
+import { app, canRead, defaultVoice, saveSettings, usableVoices, voice, type Language } from "./state";
+import { field, h, select, secondsText, segmented, slider, times, toast, toggle } from "./ui";
 import { pickVoice, voiceButton } from "./voices";
 
 type Preset = "steady" | "balanced" | "lively";
 const PRESETS: Record<Preset, number> = { steady: 0.6, balanced: 0.8, lively: 1 };
 
-const LABELS = { text: "Giọng đọc", srt: "Giọng đọc", script: "Giọng dẫn chuyện" };
+const LABELS = { text: "Giọng đọc", srt: "Giọng đọc", script: "Giọng dẫn chuyện", batch: "Giọng cho dòng mới" };
 
 export interface Options {
   voice: string;
@@ -18,7 +18,27 @@ export interface Options {
   subtitles: boolean;
 }
 
-export function optionsPanel(kind: "text" | "script" | "srt") {
+const language = (): Language => app.settings.tuning.lang ?? null;
+/** Every panel follows the one language setting. */
+const followers = new Set<() => void>();
+/** The voice to go back to when an English one cannot read the text. */
+let lastForBoth = "";
+
+function setLanguage(lang: Language) {
+  if (lang === "vi" && !app.vietnamese.installed) {
+    toast("Chưa cài bộ giọng tiếng Việt. Vào Cài đặt để tải", "error");
+    lang = null;
+  }
+  saveSettings({ tuning: { ...app.settings.tuning, lang } });
+  followers.forEach((follow) => follow());
+}
+
+function voiceForBoth(): string {
+  const able = usableVoices().filter((v) => canRead(v, "vi"));
+  return (able.find((v) => v.id === lastForBoth) ?? able.find((v) => app.settings.favorites.includes(v.id)) ?? able[0])?.id ?? "";
+}
+
+export function optionsPanel(kind: "text" | "script" | "srt" | "batch") {
   const s = app.settings;
   const tune = (change: Partial<Tuning>) => saveSettings({ tuning: { ...app.settings.tuning, ...change } });
 
@@ -26,7 +46,8 @@ export function optionsPanel(kind: "text" | "script" | "srt") {
   const englishHolder = h("div", {});
   function paintEnglish() {
     const reading = voice(main.get())?.kind === "english";
-    englishHolder.hidden = reading || !app.english.installed;
+    // With the language chosen there are no English sentences to tell apart.
+    englishHolder.hidden = reading || language() !== null || !app.english.installed;
     const on = english !== null;
     englishHolder.replaceChildren(
       toggle("Câu tiếng Anh dùng giọng bản xứ", on, (checked) => {
@@ -43,17 +64,35 @@ export function optionsPanel(kind: "text" | "script" | "srt") {
       ...(on ? [voiceButton(english ?? "", (id) => (english = id), true).el] : []));
   }
 
-  const main = voiceButton(defaultVoice(), (id) => {
+  function use(id: string) {
     saveSettings({ lastVoice: id });
+    if (voice(id)?.kind !== "english") lastForBoth = id;
+    paintEnglish();
+  }
+  const main = voiceButton(defaultVoice(), use, false, language);
+  if (voice(main.get())?.kind !== "english") lastForBoth = main.get();
+  paintEnglish();
+
+  const languages = segmented<"auto" | "vi" | "en">(language() ?? "auto", [["auto", "Tự nhận"], ["vi", "Tiếng Việt"], ["en", "Tiếng Anh"]],
+    (lang) => setLanguage(lang === "auto" ? null : lang));
+  followers.add(() => {
+    languages.set(language() ?? "auto");
+    const v = voice(main.get());
+    if (v && !canRead(v, language())) {
+      const id = voiceForBoth();
+      main.set(id);
+      use(id);
+      toast(`${v.name} chỉ đọc tiếng Anh, đã đổi sang ${voice(id)?.name}`);
+    }
     paintEnglish();
   });
-  paintEnglish();
 
   const preset = (Object.keys(PRESETS) as Preset[]).find((p) => PRESETS[p] === s.tuning.temperature) ?? "balanced";
   const speed = slider("Tốc độ", { min: 0.5, max: 2, step: 0.05, value: s.speed, show: times },
     (v) => saveSettings({ speed: v }));
 
   const el = h("aside", { class: "card options" },
+    h("div", { class: "field" }, h("span", { class: "label" }, "Ngôn ngữ của bài"), languages.el),
     h("div", { class: "field" }, h("span", { class: "label" }, LABELS[kind]), main.el),
     englishHolder,
     speed.el,
@@ -74,16 +113,21 @@ export function optionsPanel(kind: "text" | "script" | "srt") {
     el,
     value: (): Options => ({
       voice: main.get(),
-      englishVoice: voice(main.get())?.kind === "english" ? null : english,
+      englishVoice: voice(main.get())?.kind === "english" || language() !== null ? null : english,
       speed: app.settings.speed,
       tuning: { ...app.settings.tuning },
       format: app.settings.format,
       subtitles: app.settings.subtitles,
     }),
     setVoice: (id: string) => {
+      const v = voice(id);
       main.set(id);
-      saveSettings({ lastVoice: id });
-      paintEnglish();
+      use(id);
+      // Picked in the library, so the voice wins over the language.
+      if (v && !canRead(v, language())) {
+        setLanguage("en");
+        toast(`${v.name} chỉ đọc tiếng Anh, đã chuyển Ngôn ngữ của bài sang Tiếng Anh`);
+      }
     },
   };
 }

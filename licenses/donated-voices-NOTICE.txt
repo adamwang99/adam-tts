@@ -1,0 +1,11 @@
+Donated voices
+
+The voices listed in the app as reading Vietnamese and English were cloned from
+recordings given by volunteers to the Unmute Voice Donation Project of Kyutai.
+  Source: https://huggingface.co/kyutai/tts-voices (folder voice-donations)
+  Project: https://unmute.sh/voice-donation
+  Licence: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+  Changes: a speaker profile was computed from each recording; the names shown
+  in the app are not the donors' names.
+
+The app lists the original recording of every voice under its voice sources.

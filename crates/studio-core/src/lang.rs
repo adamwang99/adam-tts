@@ -44,9 +44,34 @@ pub fn detect(text: &str) -> Lang {
     }
 }
 
+/// Vietnamese typed without its marks, which the engines read badly. Needs a
+/// few words to be sure, and Vietnamese words to outnumber English ones.
+pub fn is_unaccented_vietnamese(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    if lower.chars().any(|c| VI_LETTERS.contains(c) || matches!(c, '\u{300}'..='\u{31b}' | '\u{323}')) {
+        return false;
+    }
+    let (mut en, mut vi, mut words) = (0, 0, 0);
+    for word in lower.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()) {
+        words += 1;
+        en += usize::from(EN_WORDS.contains(&word));
+        vi += usize::from(VI_WORDS.contains(&word));
+    }
+    words >= 5 && vi >= 3 && vi > en
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_vietnamese_without_marks() {
+        assert!(is_unaccented_vietnamese("xin chao cac ban, hom nay toi se noi ve AI"));
+        assert!(!is_unaccented_vietnamese("Xin chào các bạn, hôm nay tôi sẽ nói về AI"));
+        assert!(!is_unaccented_vietnamese("The cat is on the mat and it is happy"));
+        assert!(!is_unaccented_vietnamese("toi la Nam"), "too short to be sure");
+        assert!(!is_unaccented_vietnamese(""));
+    }
 
     #[test]
     fn tells_the_two_languages_apart() {

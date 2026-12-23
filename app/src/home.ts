@@ -1,6 +1,6 @@
 // The overview: what was made, how it is going, and the next milestone.
 import { api, type Day } from "./api";
-import { app, subscribe } from "./state";
+import { app, download, setDownload, subscribe } from "./state";
 import { taskRow, tasksChanged } from "./tasks";
 import { attempt, bytes, button, dec, details, dialog, duration, empty, h, icon, num, type IconName } from "./ui";
 
@@ -142,8 +142,8 @@ export function homePage(go: (page: "text" | "tasks" | "clone") => void) {
   return { el, show: paint };
 }
 
-/** Shown until a voice engine is installed. */
-export function installCard(onready: () => void) {
+/** Shown until every voice engine is installed. `main.ts` reopens the pages after that. */
+export function installCard() {
   const both = h("input", { type: "checkbox", class: "check", checked: true });
   const english = h("input", { type: "checkbox", class: "check", checked: true });
   const status = h("small", { class: "muted tabular" });
@@ -151,6 +151,7 @@ export function installCard(onready: () => void) {
   const track = h("div", { class: "bar", hidden: true }, bar);
   const go = button("Tải và cài", "save", () => {
     if (!both.checked && !english.checked) return;
+    setDownload({ bytes: 0, total: 0 });
     running(true);
     void api.install(both.checked && !app.vietnamese.installed, english.checked && !app.english.installed);
   }, "primary");
@@ -159,29 +160,34 @@ export function installCard(onready: () => void) {
     go.hidden = on;
     cancel.hidden = track.hidden = !on;
     both.disabled = english.disabled = on;
+    if (on) paint();
   };
-  running(false);
-  const stop = subscribe((event) => {
-    if (event.type === "install") {
-      bar.style.width = `${(event.bytes / event.total) * 100}%`;
-      status.textContent = `${bytes(event.bytes)} / ${bytes(event.total)}`;
-    } else if (event.type === "installed") {
-      stop();
-      onready();
-    } else if (event.type === "installFailed") {
-      running(false);
-      status.textContent = `Chưa tải xong, bấm tải lại để tiếp tục. ${event.message}`;
-    }
-  });
+  const paint = () => {
+    const { bytes: done, total } = download ?? { bytes: 0, total: 0 };
+    bar.style.width = `${total ? (done / total) * 100 : 0}%`;
+    status.textContent = total ? `${bytes(done)} / ${bytes(total)}` : "Đang bắt đầu tải…";
+  };
   const line = (box: HTMLElement, name: string, text: string, engine: { installed: boolean; bytes: number }) =>
     h("label", { class: "engine" }, engine.installed ? icon("check") : box,
       h("span", {}, h("strong", {}, name), h("small", {}, text)),
       h("span", { class: "muted tabular" }, engine.installed ? "Đã cài" : bytes(engine.bytes)));
-  return h("section", { class: "card" },
+  const el = h("section", { class: "card install" },
     h("h2", {}, "Bộ giọng đọc"),
     h("p", { class: "muted" }, "Tải một lần, sau đó đọc không cần mạng."),
     line(both, "Tiếng Việt và clone giọng", "Đọc tiếng Việt, câu lẫn tiếng Anh và giọng clone", app.vietnamese),
     line(english, "Tiếng Anh bản xứ", "19 giọng đọc văn bản tiếng Anh", app.english),
     track,
     h("div", { class: "row between" }, status, h("div", { class: "row" }, cancel, go)));
+  // A page drawn again during the download has to pick it up.
+  running(!!download);
+  const stop = subscribe((event) => {
+    if (event.type === "install") running(true);
+    else if (event.type === "installed") status.textContent = "Đang mở bộ đọc…";
+    else if (event.type === "installFailed") {
+      running(false);
+      status.textContent = `Chưa tải xong, bấm tải lại để tiếp tục. ${event.message}`;
+    }
+    if (!el.isConnected) stop();
+  });
+  return el;
 }
