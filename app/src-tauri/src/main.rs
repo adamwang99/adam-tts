@@ -143,6 +143,11 @@ fn regenerate(
 }
 
 #[tauri::command(async)]
+fn use_previous(studio: Shared, id: String, index: usize) -> Reply<()> {
+    studio.use_previous(&id, index).map_err(message)
+}
+
+#[tauri::command(async)]
 fn delete_tasks(studio: Shared, ids: Vec<String>, files: bool) -> Reply<()> {
     studio.delete(&ids, files).map_err(message)
 }
@@ -170,8 +175,8 @@ fn waveform(path: PathBuf, bins: usize) -> Reply<Vec<f32>> {
 }
 
 #[tauri::command]
-fn block_path(studio: Shared, id: String, index: usize) -> PathBuf {
-    studio.block_path(&id, index)
+fn block_path(studio: Shared, id: String, index: usize, previous: bool) -> PathBuf {
+    if previous { studio.previous_path(&id, index) } else { studio.block_path(&id, index) }
 }
 
 #[tauri::command(async)]
@@ -413,6 +418,7 @@ fn main() {
             cancel_task,
             resume_task,
             regenerate,
+            use_previous,
             delete_tasks,
             export_task,
             clean_cache,

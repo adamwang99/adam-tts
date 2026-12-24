@@ -70,6 +70,8 @@ export interface Block extends NewBlock {
   done: boolean;
   take: number;
   seconds: number;
+  /** The reading before the current one, if the block was read again. */
+  previous?: { text: string; voice: string; voiceName: string; speed: number; emotion: Emotion | null; seconds: number };
 }
 
 export interface Task {
@@ -245,11 +247,12 @@ export const api = {
   resumeTask: (id: string) => invoke<void>("resume_task", { id }),
   regenerate: (id: string, index: number, text: string, voice: string, speed: number, emotion: Emotion | null) =>
     invoke<void>("regenerate", { id, index, text, voice, speed, emotion }),
+  usePrevious: (id: string, index: number) => invoke<void>("use_previous", { id, index }),
   deleteTasks: (ids: string[], files: boolean) => invoke<void>("delete_tasks", { ids, files }),
   exportTask: (id: string, path: string) => invoke<void>("export_task", { id, path }),
   cleanCache: () => invoke<number>("clean_cache"),
   waveform: (path: string, bins: number) => invoke<number[]>("waveform", { path, bins }),
-  blockPath: (id: string, index: number) => invoke<string>("block_path", { id, index }),
+  blockPath: (id: string, index: number, previous = false) => invoke<string>("block_path", { id, index, previous }),
   voices: () => invoke<Voice[]>("voices"),
   audition: (voice: string) => invoke<void>("audition", { voice }),
   removeVoice: (id: string) => invoke<void>("remove_voice", { id }),
@@ -292,6 +295,7 @@ const MESSAGES: [string, string][] = [
   ["NOTHING_TO_READ", "Chưa có nội dung để đọc"],
   ["VOICE_MISSING", "Chưa có giọng để đọc. Hãy chọn giọng, hoặc vào Clone giọng để thêm giọng của bạn"],
   ["BUSY", "Tác vụ đang chạy, hãy đợi xong rồi đọc lại đoạn"],
+  ["NO_PREVIOUS", "Bản đọc trước của đoạn này không còn nữa"],
   ["STILL_WORKING", "App đang đọc hoặc đang tải. Hãy đợi xong rồi thử lại"],
   ["UPDATE_CHECK", "Chưa kiểm tra được bản mới. Hãy xem lại kết nối mạng"],
   ["UPDATE_DOWNLOAD", "Chưa cài được bản mới. App vẫn giữ bản đang dùng, hãy thử lại"],

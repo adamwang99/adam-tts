@@ -19,7 +19,7 @@ use crate::avatar::{self, Avatars};
 use crate::clone::{self, Cleaning};
 use crate::dictionary::{Dictionary, Entry};
 use crate::edition;
-use crate::power;
+use crate::power::{self, FullSpeed};
 use crate::emotion::Emotion;
 use crate::encode::{self, Compressed};
 use crate::loudness;
@@ -468,9 +468,15 @@ impl Studio {
         }
         let name = self.voices().list().into_iter().find(|v| v.id == voice).map(|v| v.name);
         let name = name.with_context(|| format!("VOICE_MISSING: {voice}"))?;
+        // A reading that was stopped halfway does not replace the one kept.
+        let whole = self.task(id)?.blocks.get(index).is_some_and(|b| b.done);
+        let kept = whole && fs::rename(self.block_path(id, index), self.previous_path(id, index)).is_ok();
         self.update(id, |t| {
             t.status = Status::Queued;
             if let Some(block) = t.blocks.get_mut(index) {
+                if whole {
+                    block.previous = kept.then(|| block.reading());
+                }
                 (block.text, block.voice, block.voice_name) = (text, voice, name);
                 block.speed = speed.clamp(0.5, 2.0);
                 block.emotion = emotion;
@@ -478,6 +484,41 @@ impl Studio {
             }
             t.chars = t.blocks.iter().map(|b| b.text.chars().count()).sum();
         })?;
+        self.submit(id)
+    }
+
+    /// Go back to what a block sounded like before it was read again. The new
+    /// reading is kept in turn, so this can be undone the same way.
+    pub fn use_previous(&self, id: &str, index: usize) -> Result<()> {
+        if self.busy(id)? {
+            bail!("BUSY");
+        }
+        let block = self.task(id)?.blocks.get(index).cloned().context("NO_PREVIOUS")?;
+        let previous = block.previous.clone().context("NO_PREVIOUS")?;
+        let (now, before) = (self.block_path(id, index), self.previous_path(id, index));
+        if !before.is_file() {
+            bail!("NO_PREVIOUS");
+        }
+        let both = block.done && now.is_file();
+        if both {
+            let aside = now.with_extension("aside");
+            fs::rename(&now, &aside)?;
+            fs::rename(&before, &now)?;
+            fs::rename(&aside, &before)?;
+        } else {
+            fs::rename(&before, &now)?;
+        }
+        self.update(id, |t| {
+            t.status = Status::Queued;
+            if let Some(block) = t.blocks.get_mut(index) {
+                block.previous = both.then(|| block.reading());
+                block.use_reading(previous);
+                block.done = true;
+                block.take += 1;
+            }
+            t.chars = t.blocks.iter().map(|b| b.text.chars().count()).sum();
+        })?;
+        // Nothing is left to read: this only joins the file again.
         self.submit(id)
     }
 
@@ -522,6 +563,11 @@ impl Studio {
         self.paths.tasks().join(id).join(format!("block-{index}.wav"))
     }
 
+    /// The reading before the current one, if the block was read again.
+    pub fn previous_path(&self, id: &str, index: usize) -> PathBuf {
+        self.paths.tasks().join(id).join(format!("previous-{index}.wav"))
+    }
+
     /// Write the finished task somewhere else, possibly in another format.
     pub fn export(&self, id: &str, path: &Path, format: Format) -> Result<()> {
         let task = self.task(id)?;
@@ -540,11 +586,14 @@ impl Studio {
             .collect();
         let mut freed = 0;
         for (id, blocks) in finished {
-            for path in (0..blocks).map(|i| self.block_path(&id, i)) {
+            for path in (0..blocks).flat_map(|i| [self.block_path(&id, i), self.previous_path(&id, i)]) {
                 if let Ok(meta) = fs::metadata(&path) {
                     fs::remove_file(&path)?;
                     freed += meta.len();
                 }
+            }
+            if self.task(&id)?.blocks.iter().any(|b| b.previous.is_some()) {
+                self.update(&id, |t| t.blocks.iter_mut().for_each(|b| b.previous = None))?;
             }
         }
         Ok(freed)
@@ -851,6 +900,8 @@ impl Studio {
     }
 
     fn handle(&self, job: Job, renderer: &mut Renderer) {
+        // Samples made in advance are in no hurry.
+        let _fast = (!matches!(job, Job::ReadAhead(_) | Job::Reload)).then(FullSpeed::new);
         match job {
             Job::Reload => {
                 let s = self.settings();
@@ -1012,6 +1063,56 @@ mod tests {
         drop(studio);
         let studio = Studio::start(Paths { root: root.clone() }, |_| {}).unwrap();
         assert_eq!(studio.avatars(), [("vi:a".to_string(), "f03".to_string())].into());
+        drop(studio);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_reading_before_can_be_used_again() {
+        let (studio, root) = free_studio("previous");
+        let tone = |level: f32| vec![level; samples(500)];
+        let mut first = block("bản một");
+        (first.done, first.seconds, first.take) = (true, 0.5, 1);
+        let task: Task = serde_json::from_value(serde_json::json!({
+            "id": "t", "title": "t", "kind": "text", "status": "done", "createdAt": 1, "blocks": [first],
+            "tuning": Tuning::default(), "format": "wav", "subtitles": false, "chars": 7,
+            "output": root.join("t.wav")
+        }))
+        .unwrap();
+        studio.state().tasks.push(task);
+        assert_eq!(studio.use_previous("t", 0).unwrap_err().to_string(), "NO_PREVIOUS");
+        audio::write_wav(&studio.block_path("t", 0), &tone(0.1)).unwrap();
+        let wait = || {
+            let until = Instant::now() + std::time::Duration::from_secs(20);
+            while studio.task("t").unwrap().is_active() && Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            studio.task("t").unwrap()
+        };
+        let voice = studio.voices().list()[0].id.clone();
+        // No engine is installed here, so the new reading fails: the old one is still kept.
+        studio.regenerate("t", 0, "bản hai".into(), voice.clone(), 1.2, None).unwrap();
+        let failed = wait();
+        assert!(failed.status == Status::Failed && failed.blocks[0].previous.is_some(), "{failed:?}");
+        studio.regenerate("t", 0, "bản ba".into(), voice, 1.2, None).unwrap();
+        assert_eq!(wait().blocks[0].previous.as_ref().unwrap().text, "bản một");
+        // Going back needs no engine and joins the file again.
+        studio.use_previous("t", 0).unwrap();
+        let back = wait();
+        assert!(back.status == Status::Done && back.blocks[0].text == "bản một" && back.blocks[0].previous.is_none(), "{back:?}");
+        assert!(root.join("t.wav").is_file() && studio.block_path("t", 0).is_file());
+        // With two whole readings, they change places each time.
+        audio::write_wav(&studio.previous_path("t", 0), &tone(0.3)).unwrap();
+        let other = crate::store::Take { text: "bản mới".into(), ..back.blocks[0].reading() };
+        studio.update("t", |t| t.blocks[0].previous = Some(other)).unwrap();
+        for (text, level) in [("bản mới", 0.3), ("bản một", 0.1)] {
+            studio.use_previous("t", 0).unwrap();
+            let task = wait();
+            let sound = audio::read_wav(&studio.block_path("t", 0)).unwrap();
+            assert!(task.blocks[0].text == text && (sound[100] - level).abs() < 0.01, "{task:?}");
+        }
+        studio.clean_cache().unwrap();
+        assert!(studio.task("t").unwrap().blocks[0].previous.is_none() && !studio.previous_path("t", 0).exists());
         drop(studio);
         fs::remove_dir_all(root).unwrap();
     }

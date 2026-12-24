@@ -16,6 +16,15 @@ const REFERENCE_SECONDS: f32 = 8.0;
 const MIN_SPEECH_SECONDS: f32 = 3.0;
 const MAX_SECONDS: f32 = 600.0;
 
+/// Shorter gaps than this are inside a word, in windows of 20 ms.
+const PAUSE: usize = 6;
+/// What a cut through speech costs when stretches are compared.
+const CUT_COST: usize = 15;
+/// How far an end of the sample may move to reach a pause.
+const REACH_SECONDS: f32 = 2.0;
+/// Without a pause in reach, how far to look for the quietest moment.
+const DIP_SECONDS: f32 = 0.6;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Cleaning {
@@ -67,6 +76,54 @@ fn load(path: &Path) -> Result<(Vec<f32>, u32)> {
     Ok((audio, rate))
 }
 
+/// Which windows of `frames` hold speech, given the levels of noise and speech.
+/// Somebody who hardly pauses leaves no noise to measure, so a few decibels are
+/// always allowed below the speech.
+fn speaking(frames: &[f32], noise_db: f32, speech_db: f32) -> Vec<bool> {
+    let threshold = speech_db - ((speech_db - noise_db).clamp(0.0, 80.0) * 0.6).clamp(6.0, 25.0);
+    frames.iter().map(|l| *l > threshold).collect()
+}
+
+fn noise_and_speech(frames: &[f32]) -> (f32, f32) {
+    let mut sorted = frames.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    (percentile(&sorted, 0.08), percentile(&sorted, 0.9))
+}
+
+/// Windows to drop at the start, so the sample does not begin inside a word:
+/// up to the end of the first pause in reach, or else to the quietest moment.
+fn words_cut(levels: &[f32], speech: &[bool], rate: f32) -> usize {
+    if !speech.iter().take(PAUSE).all(|s| *s) {
+        return 0;
+    }
+    let reach = ((REACH_SECONDS * rate) as usize).min(speech.len());
+    if let Some(at) = (0..reach.saturating_sub(PAUSE)).find(|i| speech[*i..i + PAUSE].iter().all(|s| !s)) {
+        return at + PAUSE / 2;
+    }
+    let dip = ((DIP_SECONDS * rate) as usize).min(levels.len());
+    levels[..dip].iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i)
+}
+
+/// `audio[from..to]` with its ends moved inwards to pauses. The model goes on
+/// from the end of its sample, so half a word there spoils the next one.
+fn between_words(audio: &[f32], rate: u32, from: usize, to: usize) -> (usize, usize) {
+    let frame = (rate as usize / SAMPLE_WINDOW).max(1);
+    let per_second = SAMPLE_WINDOW as f32;
+    let mut frames = levels(&audio[from..to], frame);
+    let (noise_db, speech_db) = noise_and_speech(&frames);
+    let mut speech = speaking(&frames, noise_db, speech_db);
+    let head = if from == 0 { 0 } else { words_cut(&frames, &speech, per_second) };
+    frames.reverse();
+    speech.reverse();
+    let tail = if to == audio.len() { 0 } else { words_cut(&frames, &speech, per_second) };
+    if ((frames.len() - head - tail) as f32) < MIN_SPEECH_SECONDS * per_second {
+        return (from, to);
+    }
+    // Reversed windows start at the last one, which may be shorter than the rest.
+    let end = if tail == 0 { to } else { from + (frames.len() - tail) * frame };
+    (from + head * frame, end)
+}
+
 fn percentile(sorted: &[f32], p: f32) -> f32 {
     sorted[((sorted.len() - 1) as f32 * p) as usize]
 }
@@ -79,23 +136,23 @@ pub fn analyze(path: &Path) -> Result<Report> {
 fn judge(audio: &[f32], rate: u32) -> Report {
     let frame = (rate as usize / SAMPLE_WINDOW).max(1);
     let frames = levels(audio, frame);
-    let mut sorted = frames.clone();
-    sorted.sort_by(f32::total_cmp);
-    let (noise_db, speech_db) = (percentile(&sorted, 0.08), percentile(&sorted, 0.9));
+    let (noise_db, speech_db) = noise_and_speech(&frames);
     let snr_db = (speech_db - noise_db).clamp(0.0, 80.0);
-    let threshold = speech_db - (snr_db * 0.6).min(25.0);
-    let speaking: Vec<bool> = frames.iter().map(|l| *l > threshold).collect();
+    let speaking = speaking(&frames, noise_db, speech_db);
     let per_second = SAMPLE_WINDOW as f32;
     let speech_seconds = speaking.iter().filter(|s| **s).count() as f32 / per_second;
     let clipped = audio.iter().filter(|s| s.abs() >= 0.985).count();
     let clipped_percent = clipped as f32 * 100.0 / audio.len() as f32;
 
-    // The window with the most speech; earlier wins a tie.
+    // The window with the most speech and no word cut at its ends; earlier wins a tie.
     let window = ((REFERENCE_SECONDS * per_second) as usize).min(frames.len());
     let hop = SAMPLE_WINDOW / 4;
     let (mut best, mut best_count) = (0, 0);
     for start in (0..=frames.len() - window).step_by(hop) {
-        let count = speaking[start..start + window].iter().filter(|s| **s).count();
+        let end = start + window;
+        let cuts = usize::from(start > 0 && speaking[start - 1] && speaking[start])
+            + usize::from(end < frames.len() && speaking[end - 1] && speaking[end]);
+        let count = speaking[start..end].iter().filter(|s| **s).count().saturating_sub(cuts * CUT_COST);
         if count > best_count {
             (best, best_count) = (start, count);
         }
@@ -140,15 +197,16 @@ fn judge(audio: &[f32], rate: u32) -> Report {
     }
 }
 
-/// The stretch `start..start + 8 s`, cleaned and levelled, at 48 kHz.
+/// The stretch `start..start + 8 s`, cut between words, cleaned and levelled, at 48 kHz.
 pub fn prepare(models: &Path, path: &Path, start: f32, cleaning: Cleaning, threads: usize) -> Result<Vec<f32>> {
     let (audio, rate) = load(path)?;
     let from = ((start.max(0.0) * rate as f32) as usize).min(audio.len());
     let to = (from + (REFERENCE_SECONDS * rate as f32) as usize).min(audio.len());
-    let clip = &audio[from..to];
-    if (clip.len() as f32) < rate as f32 * 1.5 {
+    if ((to - from) as f32) < rate as f32 * 1.5 {
         bail!("the chosen part is too short");
     }
+    let (from, to) = between_words(&audio, rate, from, to);
+    let clip = &audio[from..to];
     let wet = cleaning.wet();
     let mut clip = if wet == 0.0 {
         resample(clip, rate, SAMPLE_RATE)?
@@ -209,6 +267,37 @@ mod tests {
         let report = judge(&signal(&[(1.0, 2.0), (20.0, 28.0)], 30.0, 0.0005), 48_000);
         assert!((19.0..=20.6).contains(&report.best_start), "{}", report.best_start);
         assert!(report.best_seconds > 7.0);
+    }
+
+    #[test]
+    fn a_sample_is_cut_between_words() {
+        let rate = 48_000;
+        let at = |seconds: f32| (seconds * rate as f32) as usize;
+        let words = [(0.5, 2.0), (2.3, 5.0), (5.3, 8.7), (9.0, 12.0)];
+        let sound = signal(&words, 13.0, 0.0005);
+        // Both ends fall inside a word: the pauses at 2.0 and 8.7 are in reach.
+        let (from, to) = between_words(&sound, rate, at(1.5), at(9.5));
+        assert!((at(2.0)..=at(2.3)).contains(&from) && (at(8.7)..=at(9.0)).contains(&to), "{from} {to}");
+        // Ends already in a pause stay.
+        assert_eq!(between_words(&sound, rate, at(2.1), at(8.9)), (at(2.1), at(8.9)));
+        // Nothing before or after the recording was cut off.
+        let whole = signal(&[(0.0, 6.0)], 6.0, 0.0005);
+        assert_eq!(between_words(&whole, rate, 0, whole.len()), (0, whole.len()));
+        // Speech without a pause: a little is lost, never most of it.
+        let steady = signal(&[(0.0, 20.0)], 20.0, 0.0005);
+        let (from, to) = between_words(&steady, rate, at(5.0), at(13.0));
+        assert!(to - from >= at(6.7), "{from} {to}");
+        // Too little would be left: better a cut word than no sample.
+        let short = signal(&[(0.0, 1.5), (2.0, 5.0)], 5.0, 0.0005);
+        assert_eq!(between_words(&short, rate, at(1.0), at(4.0)), (at(1.0), at(4.0)));
+    }
+
+    #[test]
+    fn the_best_stretch_avoids_cutting_words() {
+        // Eight seconds from anywhere before 3 s are as full, but cut a word.
+        let sound = signal(&[(0.0, 2.8), (3.0, 10.9), (11.2, 14.0)], 14.0, 0.0005);
+        let report = judge(&sound, 48_000);
+        assert!((2.7..=3.1).contains(&report.best_start), "{}", report.best_start);
     }
 
     #[test]

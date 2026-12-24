@@ -78,6 +78,42 @@ pub struct TaskBlock {
     pub seconds: f32,
     #[serde(default)]
     pub cues: Vec<Cue>,
+    /// What was read before the block was read again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Take>,
+}
+
+/// One reading of a block, kept so the user can go back to it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Take {
+    pub text: String,
+    pub voice: String,
+    pub voice_name: String,
+    pub speed: f32,
+    pub emotion: Option<Emotion>,
+    pub seconds: f32,
+    pub cues: Vec<Cue>,
+}
+
+impl TaskBlock {
+    pub fn reading(&self) -> Take {
+        Take {
+            text: self.text.clone(),
+            voice: self.voice.clone(),
+            voice_name: self.voice_name.clone(),
+            speed: self.speed,
+            emotion: self.emotion,
+            seconds: self.seconds,
+            cues: self.cues.clone(),
+        }
+    }
+
+    pub fn use_reading(&mut self, take: Take) {
+        (self.text, self.voice, self.voice_name) = (take.text, take.voice, take.voice_name);
+        (self.speed, self.emotion) = (take.speed, take.emotion);
+        (self.seconds, self.cues) = (take.seconds, take.cues);
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

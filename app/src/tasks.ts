@@ -77,6 +77,7 @@ export function openTask(id: string) {
     const voice = voiceButton(block.voice, () => {}, true);
     let speed = block.speed;
     let emotion = block.emotion ?? null;
+    const mood = emotionSelect(emotion, (e) => (emotion = e));
     const speedSlider = slider("Tốc độ", { min: 0.5, max: 2, step: 0.05, value: speed, show: times }, (v) => (speed = v));
     const listen = playControl(() => `block:${id}:${index}:${task(id)?.blocks[index]?.take}`, async () => {
       const take = task(id)?.blocks[index]?.take ?? 0;
@@ -85,10 +86,26 @@ export function openTask(id: string) {
     const again = button("Đọc lại", "redo", () =>
       void attempt(() => api.regenerate(id, index, text.value, voice.get(), speed, emotion)), "small");
     const state = h("small", { class: "muted tabular" });
+    const before = playControl(() => `previous:${id}:${index}:${task(id)?.blocks[index]?.take}`, async () => {
+      const take = task(id)?.blocks[index]?.take ?? 0;
+      await play(`previous:${id}:${index}:${take}`, await api.blockPath(id, index, true), `Đoạn ${index + 1}, bản cũ`, take);
+    }, "Nghe bản cũ");
+    const useBefore = button("Dùng bản cũ", null, () => void attempt(async () => {
+      const b = task(id)?.blocks[index]?.previous;
+      if (!b) return;
+      await api.usePrevious(id, index);
+      // The boxes show what is read now, not what was tried.
+      text.value = b.text;
+      voice.set(b.voice);
+      speedSlider.set((speed = b.speed));
+      emotion = b.emotion;
+      mood.value = b.emotion ?? "";
+    }), "small");
+    const earlier = h("div", { class: "row", hidden: true }, before, useBefore);
     const el = h("div", { class: "edit-block" },
       h("span", { class: "index" }, index + 1), text,
       h("div", { class: "edit-tools" }, block.speaker && h("strong", {}, block.speaker), voice.el,
-        emotionSelect(emotion, (e) => (emotion = e)), speedSlider.el, h("div", { class: "row" }, listen, again, state)));
+        mood, speedSlider.el, h("div", { class: "row" }, listen, again, state), earlier));
     return {
       el,
       paint: (t: Task) => {
@@ -96,6 +113,8 @@ export function openTask(id: string) {
         if (!b) return;
         listen.disabled = !b.done;
         again.disabled = isActive(t);
+        earlier.hidden = !b.previous || isActive(t);
+        useBefore.title = b.previous ? `${b.previous.voiceName}, ${duration(b.previous.seconds)}` : "";
         state.textContent = b.done ? duration(b.seconds) : isActive(t) ? "đang đọc" : "chưa đọc";
       },
     };
