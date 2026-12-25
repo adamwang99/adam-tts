@@ -14,6 +14,7 @@ pub mod lang;
 pub mod loudness;
 pub mod markup;
 pub mod merge;
+pub mod node;
 pub mod paths;
 pub mod power;
 pub mod recover;

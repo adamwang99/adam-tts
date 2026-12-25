@@ -192,19 +192,30 @@ static ENVIRONMENT: LazyLock<Result<ort::environment::Environment, String>> =
 
 /// Session options the app uses for every graph.
 pub(crate) fn session(path: &Path, threads: usize) -> Result<Session> {
+    session_beside(path, threads, None)
+}
+
+/// `processors` lists, as ONNX Runtime numbers them, the processors the graph's
+/// own threads keep to.
+fn session_beside(path: &Path, threads: usize, processors: Option<&str>) -> Result<Session> {
     let environment = ENVIRONMENT.as_ref().map_err(|e| anyhow!("onnx runtime: {e}"))?;
     let open = || -> ort::Result<Session> {
         // Arena off: it saves little here and is what grew to 2.5 GB in the
         // Python app on long texts. On macOS the default policy registers CoreML, which rejects the
         // acoustic graph's empty KV cache.
-        Session::builder(environment)?
+        let mut builder = Session::builder(environment)?
             .with_auto_device(AutoDevicePolicy::PreferCPU)?
             .with_execution_providers([CPU::default().with_arena_allocator(false).build()])?
             .with_optimization_level(GraphOptimizationLevel::All)?
             .with_inter_threads(1)?
             .with_intra_threads(threads)?
-            .with_intra_op_spinning(false)?
-            .commit_from_file(path)
+            .with_intra_op_spinning(false)?;
+        // The calling thread is one of `threads`; the runtime places the others.
+        if let Some(processors) = processors.filter(|_| threads > 1) {
+            let each = vec![processors; threads - 1].join(";");
+            builder = builder.with_config_entry("session.intra_op_thread_affinities", each)?;
+        }
+        builder.commit_from_file(path)
     };
     open().with_context(|| format!("loading {}", path.display()))
 }
@@ -231,6 +242,13 @@ pub struct Engine {
 impl Engine {
     /// `models` holds the backbone folder and `codec/`; `threads == 0` picks a default.
     pub fn open(models: &Path, precision: Precision, threads: usize) -> Result<Self> {
+        Self::open_beside(models, precision, threads, None)
+    }
+
+    /// As `open`, with the engine's own threads kept to `processors`, listed as
+    /// ONNX Runtime numbers them. Call it from a thread kept to the same ones:
+    /// the model then lies in the memory beside them.
+    pub fn open_beside(models: &Path, precision: Precision, threads: usize, processors: Option<&str>) -> Result<Self> {
         let threads = if threads == 0 { default_threads() } else { threads };
         let (vieneu, codec) = (models.join(precision.folder()), models.join("codec"));
         let cfg: Config = serde_json::from_str(&std::fs::read_to_string(vieneu.join("config.json"))?)?;
@@ -242,10 +260,10 @@ impl Engine {
         )?)?;
         let logits = vec![0.0; heads.audio_vocab.max(heads.text_emb.len() / cfg.hidden_size)];
         Ok(Self {
-            prefill: session(&vieneu.join("vieneu_prefill.onnx"), threads)?,
-            decode: session(&vieneu.join("vieneu_decode_step.onnx"), threads)?,
-            acoustic: session(&vieneu.join("vieneu_acoustic_cached.onnx"), threads)?,
-            codec: session(&codec.join("moss_audio_tokenizer_decode_step.onnx"), threads)?,
+            prefill: session_beside(&vieneu.join("vieneu_prefill.onnx"), threads, processors)?,
+            decode: session_beside(&vieneu.join("vieneu_decode_step.onnx"), threads, processors)?,
+            acoustic: session_beside(&vieneu.join("vieneu_acoustic_cached.onnx"), threads, processors)?,
+            codec: session_beside(&codec.join("moss_audio_tokenizer_decode_step.onnx"), threads, processors)?,
             spec: meta.streaming_decode,
             rng: fastrand::Rng::new(),
             cfg,

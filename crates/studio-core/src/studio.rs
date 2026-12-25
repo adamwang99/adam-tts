@@ -216,6 +216,13 @@ impl Studio {
         !self.state().tasks.iter().any(Task::is_active)
     }
 
+    /// The waiting task that was made first.
+    fn next_queued(&self) -> Option<String> {
+        let state = self.state();
+        let waiting = state.tasks.iter().filter(|t| t.status == Status::Queued);
+        waiting.min_by_key(|t| t.created_at).map(|t| t.id.clone())
+    }
+
     /// Change the saved files directly, then take over what they say. Nothing
     /// else can save in between.
     pub fn change_files<T>(&self, change: impl FnOnce(&Paths) -> Result<T>) -> Result<T> {
@@ -970,6 +977,16 @@ fn worker(studio: &std::sync::Weak<Studio>, queue: &Receiver<Job>, renderer: &mu
         match job {
             Ok(job) => {
                 let Some(studio) = studio.upgrade() else { return };
+                // A job for a task says that one waits, not which: tasks are read
+                // in the order they were made, so one that was stopped and taken
+                // up again keeps its place among those still waiting.
+                let job = match job {
+                    Job::Task(_) => match studio.next_queued() {
+                        Some(id) => Job::Task(id),
+                        None => continue,
+                    },
+                    other => other,
+                };
                 let failed = job.failure();
                 // A crash inside an engine fails this job, not the queue behind it.
                 if catch_unwind(AssertUnwindSafe(|| studio.handle(job, renderer))).is_err() {
@@ -1195,6 +1212,27 @@ mod tests {
     fn request(kind: TaskKind, blocks: Vec<TaskBlock>) -> NewTask {
         let (tuning, format) = (Tuning::default(), Format::Wav);
         NewTask { title: String::new(), kind, blocks, tuning, english_voice: None, format, subtitles: false }
+    }
+
+    #[test]
+    fn a_task_taken_up_again_keeps_its_place() {
+        let (studio, root) = free_studio("order");
+        let task = |id: &str, at: u64, status: &str| -> Task {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "title": id, "kind": "text", "status": status, "createdAt": at, "blocks": [block("một")],
+                "tuning": Tuning::default(), "format": "wav", "subtitles": false, "chars": 3
+            }))
+            .unwrap()
+        };
+        studio.state().tasks.extend([task("c", 3, "queued"), task("a", 1, "done"), task("b", 2, "cancelled")]);
+        assert_eq!(studio.next_queued().as_deref(), Some("c"));
+        // Stopped, then taken up again: it goes before what was made after it.
+        studio.state().tasks.iter_mut().find(|t| t.id == "b").unwrap().status = Status::Queued;
+        assert_eq!(studio.next_queued().as_deref(), Some("b"));
+        studio.state().tasks.iter_mut().for_each(|t| t.status = Status::Done);
+        assert_eq!(studio.next_queued(), None);
+        drop(studio);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

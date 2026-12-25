@@ -25,6 +25,7 @@ use crate::audio::{self, levels, millis, SAMPLE_WINDOW};
 use crate::dictionary::Dictionary;
 use crate::emotion::Emotion;
 use crate::lang::{detect, Lang};
+use crate::node::Node;
 use crate::markup::{pieces, without_cues, Piece};
 use crate::shush;
 use crate::srt::Cue;
@@ -191,6 +192,12 @@ pub struct Renderer {
     pocket: Option<Pocket>,
 }
 
+/// The node of the engine at `index`: engines take the nodes in turn, and an
+/// engine keeps its node for as long as it is loaded.
+fn beside(nodes: &[Node], index: usize) -> Option<Node> {
+    (!nodes.is_empty()).then(|| nodes[index % nodes.len()])
+}
+
 impl Renderer {
     pub fn new(models: PathBuf, precision: Precision, workers: usize, threads: usize) -> Self {
         Self {
@@ -328,8 +335,25 @@ impl Renderer {
     fn load(&mut self, chunks: &[Chunk]) -> Result<()> {
         let vieneu = chunks.iter().filter(|c| matches!(c.reader, Reader::VieNeu(_))).count();
         let wanted = self.workers.min(vieneu);
-        while self.engines.len() < wanted {
-            self.engines.push(Engine::open(&self.models, self.precision, self.threads)?);
+        let (models, precision, threads, nodes) = (&self.models, self.precision, self.threads, Node::all());
+        // All at once, each from its own node, so that its model lies in the
+        // memory beside the processors that will read it.
+        let opened: Vec<Result<Engine>> = std::thread::scope(|scope| {
+            let open = |index: usize| {
+                let node = beside(&nodes, index);
+                scope.spawn(move || {
+                    let processors = node.map(|node| {
+                        node.hold();
+                        node.processors()
+                    });
+                    Engine::open_beside(models, precision, threads, processors.as_deref())
+                })
+            };
+            let opening: Vec<_> = (self.engines.len()..wanted).map(open).collect();
+            opening.into_iter().map(|engine| engine.join().expect("opening an engine")).collect()
+        });
+        for engine in opened {
+            self.engines.push(engine?);
         }
         for chunk in chunks {
             let Reader::Pocket(key) = chunk.reader else { continue };
@@ -380,10 +404,15 @@ impl Renderer {
         let pocket = self.pocket.as_ref();
         let engines = &mut self.engines;
 
+        let nodes = Node::all();
         std::thread::scope(|scope| {
-            for engine in engines.iter_mut() {
+            for (index, engine) in engines.iter_mut().enumerate() {
                 let (send, queue, sampling, stop) = (send.clone(), &vieneu_queue, &sampling, &stop);
+                let node = beside(&nodes, index);
                 scope.spawn(move || {
+                    if let Some(node) = node {
+                        node.hold();
+                    }
                     while let Some(chunk) = next(queue, stop, cancel) {
                         let take = read_vieneu(engine, chunk, sampling, cancel);
                         if send.send(take.map(|a| (chunk.order, a))).is_err() {

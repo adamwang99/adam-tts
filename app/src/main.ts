@@ -171,7 +171,9 @@ function build() {
   document.body.append(
     h("nav", { "aria-label": "Trang" },
       h("div", { class: "brand" }, h("img", { src: logo, alt: "" }), h("div", {}, h("strong", {}, "Adam TTS ", h("span", { class: "version" }, app.version)), h("small", {}, "by Adam Uses AI"))),
-      [...links.values()], systemMeters(), h("div", { class: "nav-foot" }, updateNote(), !app.pro && freeLabel())),
+      // What this edition leaves to Pro goes below what it does.
+      [...links].sort(([a], [b]) => +isLocked(a) - +isLocked(b)).map(([, link]) => link),
+      systemMeters(), h("div", { class: "nav-foot" }, updateNote(), !app.pro && freeLabel())),
     main, playerBar);
   go("home");
 }
